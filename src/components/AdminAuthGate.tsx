@@ -19,6 +19,8 @@ interface AdminAuthGateProps {
   emailDeliveryConfigured: boolean;
   hasRecoveryEmail: boolean;
   maskedRecoveryEmail: string | null;
+  backendReachable: boolean;
+  onRetryConnection: () => Promise<void>;
   onLogin: (username: string, password: string) => Promise<void>;
   onSetup: (
     username: string,
@@ -42,6 +44,8 @@ export const AdminAuthGate: React.FC<AdminAuthGateProps> = ({
   emailDeliveryConfigured,
   hasRecoveryEmail,
   maskedRecoveryEmail,
+  backendReachable,
+  onRetryConnection,
   onLogin,
   onSetup,
   onRequestResetCode,
@@ -206,6 +210,22 @@ export const AdminAuthGate: React.FC<AdminAuthGateProps> = ({
             </h1>
           </div>
         </div>
+
+        {!backendReachable && (
+          <div className="mb-4 rounded-lg border border-[#D97706]/35 bg-[#FFFBEB] px-3.5 py-3 text-xs text-[#92400E]">
+            <p className="font-semibold">Backend server not responding on this URL</p>
+            <p className="mt-1 leading-relaxed">
+              The admin authentication API (<span className="font-mono">/api/*</span>) is unavailable here. If you are on a Shared App link, republish the app or open the Development Preview URL.
+            </p>
+            <button
+              type="button"
+              onClick={() => void onRetryConnection()}
+              className="mt-2 rounded-md border border-[#D97706]/40 bg-white px-2.5 py-1 text-[11px] font-semibold text-[#92400E] hover:bg-[#FEF3C7] cursor-pointer"
+            >
+              Retry Connection
+            </button>
+          </div>
+        )}
 
         {error && (
           <div className="mb-4 flex items-center gap-2 rounded-lg border border-[#DC2626]/30 bg-[#FEF2F2] px-3.5 py-2.5 text-xs font-medium text-[#DC2626]">

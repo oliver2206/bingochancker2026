@@ -20,6 +20,7 @@ export interface AdminAuthState {
   emailDeliveryConfigured: boolean;
   hasRecoveryEmail: boolean;
   maskedRecoveryEmail: string | null;
+  backendReachable: boolean;
   loading: boolean;
 }
 
@@ -101,7 +102,7 @@ async function apiRequest<T>(
 
   if (!json) {
     throw new Error(
-      `Server API is temporarily unavailable (HTTP ${res.status}). Please refresh the page and try again.`
+      `Unable to reach the app backend (/api/* returned HTTP ${res.status}). Use the Development Preview or republish the Shared App so the backend server is active.`
     );
   }
 
@@ -131,8 +132,40 @@ export function useBingoGame() {
     emailDeliveryConfigured: false,
     hasRecoveryEmail: false,
     maskedRecoveryEmail: null,
+    backendReachable: true,
     loading: true,
   });
+
+  const refreshAuthStatus = useCallback(async (): Promise<void> => {
+    try {
+      const data = await apiRequest<{
+        configured: boolean;
+        authenticated: boolean;
+        mode: AuthMode;
+        username?: string | null;
+        emailDeliveryConfigured?: boolean;
+        hasRecoveryEmail?: boolean;
+        maskedRecoveryEmail?: string | null;
+      }>('GET', '/api/auth/status', { token: adminToken });
+      setAuthState({
+        configured: Boolean(data.configured),
+        authenticated: Boolean(data.authenticated),
+        mode: data.mode || 'setup',
+        username: data.username ?? null,
+        emailDeliveryConfigured: Boolean(data.emailDeliveryConfigured),
+        hasRecoveryEmail: Boolean(data.hasRecoveryEmail),
+        maskedRecoveryEmail: data.maskedRecoveryEmail ?? null,
+        backendReachable: true,
+        loading: false,
+      });
+    } catch {
+      setAuthState((prev) => ({
+        ...prev,
+        backendReachable: false,
+        loading: false,
+      }));
+    }
+  }, [adminToken]);
 
   useEffect(() => {
     let active = true;
@@ -152,34 +185,7 @@ export function useBingoGame() {
         }
       });
 
-    apiRequest<{
-      configured: boolean;
-      authenticated: boolean;
-      mode: AuthMode;
-      username?: string | null;
-      emailDeliveryConfigured?: boolean;
-      hasRecoveryEmail?: boolean;
-      maskedRecoveryEmail?: string | null;
-    }>('GET', '/api/auth/status')
-      .then((data) => {
-        if (active) {
-          setAuthState({
-            configured: Boolean(data.configured),
-            authenticated: Boolean(data.authenticated),
-            mode: data.mode || 'setup',
-            username: data.username ?? null,
-            emailDeliveryConfigured: Boolean(data.emailDeliveryConfigured),
-            hasRecoveryEmail: Boolean(data.hasRecoveryEmail),
-            maskedRecoveryEmail: data.maskedRecoveryEmail ?? null,
-            loading: false,
-          });
-        }
-      })
-      .catch(() => {
-        if (active) {
-          setAuthState((prev) => ({ ...prev, loading: false }));
-        }
-      });
+    void refreshAuthStatus();
 
     const eventSource = new EventSource('/api/events');
     eventSource.onmessage = (event) => {
@@ -199,7 +205,7 @@ export function useBingoGame() {
       active = false;
       eventSource.close();
     };
-  }, []);
+  }, [refreshAuthStatus]);
 
   const handleAuthError = useCallback((err: unknown) => {
     if (err instanceof UnauthorizedError) {
@@ -229,6 +235,7 @@ export function useBingoGame() {
       emailDeliveryConfigured: Boolean(res.emailDeliveryConfigured),
       hasRecoveryEmail: Boolean(res.hasRecoveryEmail),
       maskedRecoveryEmail: res.maskedRecoveryEmail ?? null,
+      backendReachable: true,
       loading: false,
     });
   }, []);
@@ -261,6 +268,7 @@ export function useBingoGame() {
         emailDeliveryConfigured: Boolean(res.emailDeliveryConfigured),
         hasRecoveryEmail: Boolean(res.hasRecoveryEmail),
         maskedRecoveryEmail: res.maskedRecoveryEmail ?? null,
+        backendReachable: true,
         loading: false,
       });
     },
@@ -297,6 +305,7 @@ export function useBingoGame() {
         emailDeliveryConfigured: Boolean(res.emailDeliveryConfigured),
         hasRecoveryEmail: Boolean(res.hasRecoveryEmail),
         maskedRecoveryEmail: res.maskedRecoveryEmail ?? null,
+        backendReachable: true,
         loading: false,
       });
     },
@@ -569,6 +578,7 @@ export function useBingoGame() {
     loading,
     error,
     authState,
+    refreshAuthStatus,
     loginAdmin,
     setupAdminPassword,
     requestResetCode,

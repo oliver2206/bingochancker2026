@@ -22,6 +22,7 @@ export default function App() {
     loading,
     error,
     authState,
+    refreshAuthStatus,
     loginAdmin,
     setupAdminPassword,
     requestResetCode,
@@ -174,6 +175,8 @@ export default function App() {
           emailDeliveryConfigured={authState.emailDeliveryConfigured}
           hasRecoveryEmail={authState.hasRecoveryEmail}
           maskedRecoveryEmail={authState.maskedRecoveryEmail}
+          backendReachable={authState.backendReachable}
+          onRetryConnection={refreshAuthStatus}
           onLogin={loginAdmin}
           onSetup={setupAdminPassword}
           onRequestResetCode={requestResetCode}
