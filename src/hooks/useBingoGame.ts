@@ -1,5 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import {
+  EmailAuthProvider,
+  createUserWithEmailAndPassword,
+  onAuthStateChanged,
+  reauthenticateWithCredential,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signOut,
+  updatePassword,
+  type User,
+} from 'firebase/auth';
 import {
   Timestamp,
   collection,
@@ -16,12 +27,13 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import {
+  ADMIN_USERNAME,
   BOOTSTRAPPED_ADMIN_EMAIL,
+  LEGACY_ADMIN_USERNAME,
   OperationType,
   auth,
   db,
   getFriendlyFirestoreError,
-  googleProvider,
   handleFirestoreError,
 } from '../firebase';
 import {
@@ -112,6 +124,18 @@ function sanitizeCardId(rawId: string): string {
   return cleaned || `CARD-${Date.now().toString(36).toUpperCase()}`;
 }
 
+export function resolveLoginIdentifierToEmail(identifier: string): string | null {
+  const trimmed = identifier.trim().toLowerCase();
+  if (!trimmed) return null;
+  if (trimmed === ADMIN_USERNAME || trimmed === LEGACY_ADMIN_USERNAME) {
+    return BOOTSTRAPPED_ADMIN_EMAIL;
+  }
+  if (BLUEPRINT_CONSTRAINTS.EMAIL_PATTERN.test(trimmed)) {
+    return trimmed;
+  }
+  return null;
+}
+
 export function useBingoGame() {
   const [authReady, setAuthReady] = useState(false);
   const [authUser, setAuthUser] = useState<User | null>(null);
@@ -150,7 +174,10 @@ export function useBingoGame() {
     isOwner,
     uid: authUser?.uid ?? null,
     email: authUser?.email ?? null,
-    displayName: authUser?.displayName ?? null,
+    displayName:
+      authUser?.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()
+        ? ADMIN_USERNAME
+        : authUser?.displayName ?? authUser?.email ?? null,
     sessionNotice,
   };
 
@@ -235,6 +262,7 @@ export function useBingoGame() {
             .catch((err) => {
               writingSession = false;
               setCheckingSession(false);
+              setError(getFriendlyFirestoreError(err));
               handleFirestoreError(err, OperationType.CREATE, `adminSessions/${mySessionId}`);
             })
             .finally(() => {
@@ -259,6 +287,7 @@ export function useBingoGame() {
               .catch((err) => {
                 writingSession = false;
                 setCheckingSession(false);
+                setError(getFriendlyFirestoreError(err));
                 handleFirestoreError(err, OperationType.UPDATE, `adminSessions/${mySessionId}`);
               })
               .finally(() => {
@@ -534,17 +563,89 @@ export function useBingoGame() {
     claims,
   };
 
-  const loginWithGoogle = useCallback(async (): Promise<void> => {
-    localLogoutRef.current = false;
-    justSignedInRef.current = true;
-    setSessionNotice(null);
-    try {
-      await signInWithPopup(auth, googleProvider);
-    } catch (err) {
-      justSignedInRef.current = false;
-      throw err;
+  const loginWithCredentials = useCallback(
+    async (usernameOrEmail: string, password: string): Promise<void> => {
+      const resolvedEmail = resolveLoginIdentifierToEmail(usernameOrEmail);
+      if (!resolvedEmail) {
+        throw new Error('Invalid admin username or email.');
+      }
+
+      localLogoutRef.current = false;
+      justSignedInRef.current = true;
+      setSessionNotice(null);
+      try {
+        await signInWithEmailAndPassword(auth, resolvedEmail, password);
+      } catch (err) {
+        justSignedInRef.current = false;
+        throw err;
+      }
+    },
+    []
+  );
+
+  const registerAdminCredentials = useCallback(
+    async (usernameOrEmail: string, password: string): Promise<void> => {
+      const resolvedEmail = resolveLoginIdentifierToEmail(usernameOrEmail);
+      if (!resolvedEmail || resolvedEmail.toLowerCase() !== BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()) {
+        throw new Error(`Use admin username "${ADMIN_USERNAME}" to register the owner account.`);
+      }
+
+      localLogoutRef.current = false;
+      justSignedInRef.current = true;
+      setSessionNotice(null);
+      try {
+        const cred = await createUserWithEmailAndPassword(auth, resolvedEmail, password);
+        if (!cred.user.emailVerified) {
+          await sendEmailVerification(cred.user);
+        }
+      } catch (err) {
+        justSignedInRef.current = false;
+        throw err;
+      }
+    },
+    []
+  );
+
+  const sendAdminPasswordReset = useCallback(async (usernameOrEmail: string): Promise<string> => {
+    const resolvedEmail = resolveLoginIdentifierToEmail(usernameOrEmail);
+    if (!resolvedEmail) {
+      throw new Error(`Enter admin username "${ADMIN_USERNAME}" or your admin email.`);
     }
+    await sendPasswordResetEmail(auth, resolvedEmail);
+    return `Password reset email sent to ${resolvedEmail}.`;
   }, []);
+
+  const resendVerificationEmail = useCallback(async (): Promise<void> => {
+    if (!auth.currentUser) {
+      throw new Error('No signed-in account found.');
+    }
+    await sendEmailVerification(auth.currentUser);
+  }, []);
+
+  const reloadAdminVerification = useCallback(async (): Promise<boolean> => {
+    if (!auth.currentUser) return false;
+    await auth.currentUser.reload();
+    const refreshed = auth.currentUser;
+    setAuthUser(refreshed);
+    if (refreshed?.emailVerified) {
+      setCheckingSession(true);
+      return true;
+    }
+    return false;
+  }, []);
+
+  const changeAdminPassword = useCallback(
+    async (currentPassword: string, newPassword: string): Promise<void> => {
+      const currentUser = auth.currentUser;
+      if (!currentUser || !currentUser.email) {
+        throw new Error('You must be signed in to change your password.');
+      }
+      const credential = EmailAuthProvider.credential(currentUser.email, currentPassword);
+      await reauthenticateWithCredential(currentUser, credential);
+      await updatePassword(currentUser, newPassword);
+    },
+    []
+  );
 
   const logoutAdmin = useCallback(async (): Promise<void> => {
     localLogoutRef.current = true;
@@ -832,13 +933,9 @@ export function useBingoGame() {
       playerName: string;
       grid: BingoGrid;
     }): Promise<BingoClaim> => {
-      let currentUser = auth.currentUser;
-      if (!currentUser) {
-        const cred = await signInWithPopup(auth, googleProvider);
-        currentUser = cred.user;
-      }
-      if (!currentUser.emailVerified) {
-        throw new Error('A verified Google account is required to submit claims.');
+      const currentUser = auth.currentUser;
+      if (!currentUser || !currentUser.emailVerified) {
+        throw new Error('Sign in with a verified account (Admin Login) to submit claims to the hall queue.');
       }
 
       const evalResult = evaluateCard(
@@ -960,7 +1057,7 @@ export function useBingoGame() {
         !BLUEPRINT_CONSTRAINTS.EMAIL_PATTERN.test(email) ||
         email.length > BLUEPRINT_CONSTRAINTS.EMAIL_MAX
       ) {
-        throw new Error('Enter a valid Google account email.');
+        throw new Error('Enter a valid email address.');
       }
 
       const path = `admins/${uid}`;
@@ -1000,7 +1097,12 @@ export function useBingoGame() {
     error,
     authState,
     activeSessions,
-    loginWithGoogle,
+    loginWithCredentials,
+    registerAdminCredentials,
+    sendAdminPasswordReset,
+    resendVerificationEmail,
+    reloadAdminVerification,
+    changeAdminPassword,
     logoutAdmin,
     revokeDeviceSession,
     authorizeDeviceSession,

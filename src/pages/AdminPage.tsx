@@ -74,6 +74,8 @@ interface AdminPageProps {
     displayName: string;
   }) => Promise<void>;
   onRemoveDelegatedAdmin: (uid: string) => Promise<void>;
+  onChangePassword: (currentPassword: string, newPassword: string) => Promise<void>;
+  onSendPasswordReset: (usernameOrEmail: string) => Promise<string>;
 }
 
 export const AdminPage: React.FC<AdminPageProps> = ({
@@ -101,6 +103,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   onListDelegatedAdmins,
   onAddDelegatedAdmin,
   onRemoveDelegatedAdmin,
+  onChangePassword,
+  onSendPasswordReset,
 }) => {
   const [confirmReset, setConfirmReset] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
@@ -911,6 +915,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         onListDelegatedAdmins={onListDelegatedAdmins}
         onAddDelegatedAdmin={onAddDelegatedAdmin}
         onRemoveDelegatedAdmin={onRemoveDelegatedAdmin}
+        onChangePassword={onChangePassword}
+        onSendPasswordReset={onSendPasswordReset}
       />
     </main>
   );

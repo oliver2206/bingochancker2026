@@ -23,7 +23,12 @@ export default function App() {
     error,
     authState,
     activeSessions,
-    loginWithGoogle,
+    loginWithCredentials,
+    registerAdminCredentials,
+    sendAdminPasswordReset,
+    resendVerificationEmail,
+    reloadAdminVerification,
+    changeAdminPassword,
     logoutAdmin,
     revokeDeviceSession,
     authorizeDeviceSession,
@@ -112,6 +117,7 @@ export default function App() {
       <TopBar
         currentPage={currentPage}
         onNavigate={navigateTo}
+        showAdminNav={authState.authenticated}
         primaryActionLabel={
           isAdminUnlocked
             ? gameState.calledNumbers.length >= 75
@@ -119,7 +125,12 @@ export default function App() {
               : 'Draw Ball'
             : currentPage === 'admin'
               ? 'Card Checker'
-              : 'Open Admin'
+              : authState.authenticated
+                ? 'Admin Control'
+                : 'Admin Login'
+        }
+        primaryActionVariant={
+          currentPage === 'checker' && !authState.authenticated ? 'secondary' : 'primary'
         }
         onPrimaryAction={handleTopBarPrimaryAction}
         primaryActionDisabled={isAdminUnlocked && gameState.calledNumbers.length >= 75}
@@ -138,11 +149,10 @@ export default function App() {
           gameState={gameState}
           activeCardId={activeCardId}
           activeGrid={activeGrid}
-          isSignedIn={authState.signedIn}
+          isSignedIn={authState.signedIn && authState.emailVerified}
           onSelectCard={handleSelectCard}
           onUpdateGrid={setActiveGrid}
           onSubmitClaim={submitClaim}
-          onGoToAdmin={() => navigateTo('admin')}
           inspectTrigger={inspectTrigger}
         />
       ) : authState.authenticated ? (
@@ -171,11 +181,17 @@ export default function App() {
           onListDelegatedAdmins={listDelegatedAdmins}
           onAddDelegatedAdmin={addDelegatedAdmin}
           onRemoveDelegatedAdmin={removeDelegatedAdmin}
+          onChangePassword={changeAdminPassword}
+          onSendPasswordReset={sendAdminPasswordReset}
         />
       ) : (
         <AdminAuthGate
           authState={authState}
-          onLoginWithGoogle={loginWithGoogle}
+          onLoginWithCredentials={loginWithCredentials}
+          onRegisterCredentials={registerAdminCredentials}
+          onSendPasswordReset={sendAdminPasswordReset}
+          onResendVerification={resendVerificationEmail}
+          onReloadVerification={reloadAdminVerification}
           onLogout={logoutAdmin}
           onReturnToChecker={() => navigateTo('checker')}
         />

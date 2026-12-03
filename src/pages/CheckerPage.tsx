@@ -48,7 +48,6 @@ interface CheckerPageProps {
     playerName: string;
     grid: BingoGrid;
   }) => Promise<BingoClaim>;
-  onGoToAdmin: () => void;
   inspectTrigger?: number;
 }
 
@@ -60,7 +59,6 @@ export const CheckerPage: React.FC<CheckerPageProps> = ({
   onSelectCard,
   onUpdateGrid,
   onSubmitClaim,
-  onGoToAdmin,
   inspectTrigger = 0,
 }) => {
   const [filterTab, setFilterTab] = useState<CardFilterTab>('all');
@@ -510,15 +508,6 @@ export const CheckerPage: React.FC<CheckerPageProps> = ({
                 Show All Cards
               </button>
             )}
-            {gameState.calledNumbers.length === 0 && (
-              <button
-                type="button"
-                onClick={onGoToAdmin}
-                className="rounded-lg bg-[#C81E1E] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#A81818] cursor-pointer"
-              >
-                Open Admin Control
-              </button>
-            )}
           </div>
         </div>
       ) : (
@@ -839,7 +828,7 @@ export const CheckerPage: React.FC<CheckerPageProps> = ({
                       ? 'Sending...'
                       : isSignedIn
                         ? 'Send Claim to Admin'
-                        : 'Sign in & Send Claim'}
+                        : 'Admin Sign-In Required'}
                   </button>
                 </form>
               )}
