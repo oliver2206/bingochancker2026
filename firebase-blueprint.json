@@ -217,6 +217,68 @@
         "addedByUid",
         "createdAt"
       ]
+    },
+    "AdminSession": {
+      "title": "AdminSession",
+      "description": "Authorized admin browser/device session enabling remote sign-out and device tracking.",
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Composite session identifier (uid_deviceId)."
+        },
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the signed-in admin."
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 120,
+          "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$",
+          "description": "Google account email for the session."
+        },
+        "deviceName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Human-readable browser and OS label."
+        },
+        "origin": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Hostname where the session was authorized."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["AUTHORIZED", "REVOKED"],
+          "description": "Whether this device session is authorized or remotely logged out."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the device session was created."
+        },
+        "lastActiveAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest authorization or activity."
+        }
+      },
+      "required": [
+        "sessionId",
+        "uid",
+        "email",
+        "deviceName",
+        "origin",
+        "status",
+        "createdAt",
+        "lastActiveAt"
+      ]
     }
   },
   "firestore": {
@@ -243,6 +305,12 @@
         "$ref": "#/entities/AdminUser"
       },
       "description": "Stores delegated admin UIDs authorized by the owner."
+    },
+    "/adminSessions/{sessionId}": {
+      "schema": {
+        "$ref": "#/entities/AdminSession"
+      },
+      "description": "Tracks authorized admin devices/sessions and supports remote device sign-out."
     }
   }
 }

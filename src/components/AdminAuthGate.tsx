@@ -107,6 +107,13 @@ export const AdminAuthGate: React.FC<AdminAuthGateProps> = ({
           </div>
         </div>
 
+        {authState.sessionNotice && !error && (
+          <div className="mb-4 flex items-start gap-2 rounded-lg border border-[#D97706]/35 bg-[#FFFBEB] px-3.5 py-2.5 text-xs font-medium text-[#92400E]">
+            <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>{authState.sessionNotice}</span>
+          </div>
+        )}
+
         {error && (
           <div className="mb-4 rounded-lg border border-[#DC2626]/30 bg-[#FEF2F2] px-3.5 py-2.5 text-xs font-medium text-[#DC2626]">
             <div className="flex items-start gap-2">

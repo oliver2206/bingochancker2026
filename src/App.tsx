@@ -22,8 +22,13 @@ export default function App() {
     loading,
     error,
     authState,
+    activeSessions,
     loginWithGoogle,
     logoutAdmin,
+    revokeDeviceSession,
+    authorizeDeviceSession,
+    removeDeviceSession,
+    revokeAllOtherSessions,
     drawBall,
     toggleNumber,
     undoLastCall,
@@ -144,6 +149,7 @@ export default function App() {
         <AdminPage
           gameState={gameState}
           authState={authState}
+          activeSessions={activeSessions}
           soundEnabled={soundEnabled}
           onToggleSound={() => setSoundEnabled((s) => !s)}
           onDrawBall={drawBall}
@@ -158,6 +164,10 @@ export default function App() {
           onClearClaims={clearClaims}
           onInspectCard={handleInspectFromAdmin}
           onLogout={logoutAdmin}
+          onRevokeSession={revokeDeviceSession}
+          onAuthorizeSession={authorizeDeviceSession}
+          onRemoveSession={removeDeviceSession}
+          onRevokeAllOtherSessions={revokeAllOtherSessions}
           onListDelegatedAdmins={listDelegatedAdmins}
           onAddDelegatedAdmin={addDelegatedAdmin}
           onRemoveDelegatedAdmin={removeDelegatedAdmin}

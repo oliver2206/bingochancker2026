@@ -177,6 +177,37 @@ service cloud.firestore {
       && data.createdAt is timestamp;
     }
 
+    function isValidAdminSession(data) {
+      return data.keys().hasAll([
+        'sessionId',
+        'uid',
+        'email',
+        'deviceName',
+        'origin',
+        'status',
+        'createdAt',
+        'lastActiveAt'
+      ])
+      && data.keys().hasOnly([
+        'sessionId',
+        'uid',
+        'email',
+        'deviceName',
+        'origin',
+        'status',
+        'createdAt',
+        'lastActiveAt'
+      ])
+      && data.sessionId is string && data.sessionId.size() >= 1 && data.sessionId.size() <= 128 && data.sessionId.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.email is string && data.email.size() >= 3 && data.email.size() <= 120 && data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
+      && data.deviceName is string && data.deviceName.size() >= 1 && data.deviceName.size() <= 80
+      && data.origin is string && data.origin.size() >= 1 && data.origin.size() <= 120
+      && data.status is string && data.status in ['AUTHORIZED', 'REVOKED']
+      && data.createdAt is timestamp
+      && data.lastActiveAt is timestamp;
+    }
+
     // -------------------------------------------------------------------------
     // Collection Rules
     // -------------------------------------------------------------------------
@@ -287,6 +318,48 @@ service cloud.firestore {
         && incoming().createdAt == request.time;
       allow update: if false;
       allow delete: if isBootstrappedAdmin() && isValidId(adminId);
+    }
+
+    // Authorized admin device sessions (owner manages all; admins manage own devices)
+    match /adminSessions/{sessionId} {
+      allow get: if isVerifiedUser() && isValidId(sessionId) && (
+        isBootstrappedAdmin()
+        || (resource == null && sessionId.matches('^' + request.auth.uid + '_[a-zA-Z0-9_\\-]+$'))
+        || (resource != null && existing().uid == request.auth.uid)
+      );
+      allow list: if isBootstrappedAdmin() || (
+        isVerifiedUser() && existing().uid == request.auth.uid
+      );
+      allow create: if isVerifiedUser()
+        && isValidId(sessionId)
+        && isValidAdminSession(incoming())
+        && incoming().sessionId == sessionId
+        && incoming().uid == request.auth.uid
+        && incoming().email == request.auth.token.email
+        && incoming().status == 'AUTHORIZED'
+        && incoming().createdAt == request.time
+        && incoming().lastActiveAt == request.time
+        && isAdmin();
+      allow update: if isVerifiedUser()
+        && isValidId(sessionId)
+        && isValidAdminSession(incoming())
+        && incoming().sessionId == existing().sessionId
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().lastActiveAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'deviceName',
+          'origin',
+          'status',
+          'lastActiveAt'
+        ])
+        && (existing().uid == request.auth.uid || isBootstrappedAdmin())
+        && isAdmin();
+      allow delete: if isVerifiedUser()
+        && isValidId(sessionId)
+        && (existing().uid == request.auth.uid || isBootstrappedAdmin())
+        && isAdmin();
     }
   }
 }

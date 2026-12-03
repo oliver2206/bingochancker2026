@@ -42,6 +42,11 @@ import {
   type ClaimStatus,
   type PatternType,
 } from '../lib/bingo';
+import {
+  getCurrentOriginHost,
+  getDeviceLabel,
+  getOrCreateDeviceId,
+} from '../lib/deviceSession';
 
 export interface AdminAuthState {
   loading: boolean;
@@ -52,6 +57,7 @@ export interface AdminAuthState {
   uid: string | null;
   email: string | null;
   displayName: string | null;
+  sessionNotice: string | null;
 }
 
 export interface DelegatedAdminRecord {
@@ -60,6 +66,18 @@ export interface DelegatedAdminRecord {
   displayName: string;
   addedByUid: string;
   createdAt: string;
+}
+
+export interface AdminSessionRecord {
+  sessionId: string;
+  uid: string;
+  email: string;
+  deviceName: string;
+  origin: string;
+  status: 'AUTHORIZED' | 'REVOKED';
+  createdAt: string;
+  lastActiveAt: string;
+  isCurrent: boolean;
 }
 
 const GAME_DOC_ID = 'main';
@@ -100,6 +118,12 @@ export function useBingoGame() {
   const [isDelegatedAdmin, setIsDelegatedAdmin] = useState(false);
   const [checkingRole, setCheckingRole] = useState(true);
 
+  const [sessionAuthorized, setSessionAuthorized] = useState(false);
+  const [checkingSession, setCheckingSession] = useState(false);
+  const [sessionNotice, setSessionNotice] = useState<string | null>(null);
+  const [activeSessions, setActiveSessions] = useState<AdminSessionRecord[]>([]);
+  const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
+
   const [gameMeta, setGameMeta] = useState(FALLBACK_GAME_META);
   const [gameDocExists, setGameDocExists] = useState<boolean | null>(null);
   const [cards, setCards] = useState<BingoCardRecord[]>(INITIAL_CARDS);
@@ -109,6 +133,8 @@ export function useBingoGame() {
 
   const seedingRef = useRef(false);
   const gameDocExistsRef = useRef<boolean | null>(null);
+  const justSignedInRef = useRef(false);
+  const localLogoutRef = useRef(false);
 
   const isOwner = Boolean(
     authUser?.emailVerified &&
@@ -117,14 +143,15 @@ export function useBingoGame() {
   const isAdmin = isOwner || isDelegatedAdmin;
 
   const authState: AdminAuthState = {
-    loading: !authReady || checkingRole,
+    loading: !authReady || checkingRole || (isAdmin && checkingSession),
     signedIn: Boolean(authUser),
     emailVerified: Boolean(authUser?.emailVerified),
-    authenticated: isAdmin,
+    authenticated: isAdmin && sessionAuthorized,
     isOwner,
     uid: authUser?.uid ?? null,
     email: authUser?.email ?? null,
     displayName: authUser?.displayName ?? null,
+    sessionNotice,
   };
 
   // Track Firebase Auth state & check delegated admin doc if needed
@@ -136,19 +163,28 @@ export function useBingoGame() {
       if (!user || !user.emailVerified) {
         setIsDelegatedAdmin(false);
         setCheckingRole(false);
+        setSessionAuthorized(false);
+        setCheckingSession(false);
+        setCurrentSessionId(null);
+        setActiveSessions([]);
         return;
       }
 
       if (user.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()) {
         setIsDelegatedAdmin(false);
         setCheckingRole(false);
+        setCheckingSession(true);
         return;
       }
 
       setCheckingRole(true);
       void getDoc(doc(db, 'admins', user.uid))
         .then((snap) => {
-          setIsDelegatedAdmin(snap.exists());
+          const allowed = snap.exists();
+          setIsDelegatedAdmin(allowed);
+          if (allowed) {
+            setCheckingSession(true);
+          }
         })
         .catch(() => {
           setIsDelegatedAdmin(false);
@@ -160,6 +196,167 @@ export function useBingoGame() {
 
     return () => unsubscribe();
   }, []);
+
+  // Device session registration & real-time remote sign-out enforcement
+  useEffect(() => {
+    if (!authReady || checkingRole || !isAdmin || !authUser || !authUser.emailVerified) {
+      return;
+    }
+
+    const deviceId = getOrCreateDeviceId();
+    const mySessionId = `${authUser.uid}_${deviceId}`.slice(0, BLUEPRINT_CONSTRAINTS.UID_MAX);
+    setCurrentSessionId(mySessionId);
+    setCheckingSession(true);
+
+    const sessionRef = doc(db, 'adminSessions', mySessionId);
+    let writingSession = false;
+
+    const unsubMySession = onSnapshot(
+      sessionRef,
+      (snap) => {
+        const email = (authUser.email || '').slice(0, BLUEPRINT_CONSTRAINTS.EMAIL_MAX);
+        const deviceName = getDeviceLabel();
+        const origin = getCurrentOriginHost();
+
+        if (!snap.exists()) {
+          if (localLogoutRef.current || writingSession) return;
+          writingSession = true;
+          justSignedInRef.current = false;
+          void setDoc(sessionRef, {
+            sessionId: mySessionId,
+            uid: authUser.uid,
+            email,
+            deviceName,
+            origin,
+            status: 'AUTHORIZED',
+            createdAt: serverTimestamp(),
+            lastActiveAt: serverTimestamp(),
+          })
+            .catch((err) => {
+              writingSession = false;
+              setCheckingSession(false);
+              handleFirestoreError(err, OperationType.CREATE, `adminSessions/${mySessionId}`);
+            })
+            .finally(() => {
+              writingSession = false;
+            });
+          return;
+        }
+
+        const data = snap.data();
+        const status = data.status === 'REVOKED' ? 'REVOKED' : 'AUTHORIZED';
+
+        if (status === 'REVOKED') {
+          if (justSignedInRef.current && !writingSession) {
+            writingSession = true;
+            justSignedInRef.current = false;
+            void updateDoc(sessionRef, {
+              deviceName,
+              origin,
+              status: 'AUTHORIZED',
+              lastActiveAt: serverTimestamp(),
+            })
+              .catch((err) => {
+                writingSession = false;
+                setCheckingSession(false);
+                handleFirestoreError(err, OperationType.UPDATE, `adminSessions/${mySessionId}`);
+              })
+              .finally(() => {
+                writingSession = false;
+              });
+            return;
+          }
+
+          setSessionAuthorized(false);
+          setCheckingSession(false);
+          if (!localLogoutRef.current) {
+            setSessionNotice(
+              'This device session was logged out remotely. Sign in again to authorize this device.'
+            );
+            void signOut(auth);
+          }
+          return;
+        }
+
+        if (justSignedInRef.current && !writingSession) {
+          justSignedInRef.current = false;
+          writingSession = true;
+          void updateDoc(sessionRef, {
+            deviceName,
+            origin,
+            status: 'AUTHORIZED',
+            lastActiveAt: serverTimestamp(),
+          })
+            .catch(() => {
+              // Ignore non-fatal timestamp refresh failure
+            })
+            .finally(() => {
+              writingSession = false;
+            });
+        }
+
+        localLogoutRef.current = false;
+        setSessionNotice(null);
+        setSessionAuthorized(true);
+        setCheckingSession(false);
+      },
+      (err) => {
+        setSessionAuthorized(false);
+        setCheckingSession(false);
+        setError(getFriendlyFirestoreError(err));
+        handleFirestoreError(err, OperationType.GET, `adminSessions/${mySessionId}`);
+      }
+    );
+
+    return () => {
+      unsubMySession();
+    };
+  }, [authReady, checkingRole, isAdmin, authUser]);
+
+  // Subscribe to all authorized/revoked device sessions for this admin
+  useEffect(() => {
+    if (!authReady || checkingRole || !isAdmin || !sessionAuthorized || !authUser) {
+      setActiveSessions([]);
+      return;
+    }
+
+    const sessionsRef = collection(db, 'adminSessions');
+    const sessionsQuery = isOwner
+      ? sessionsRef
+      : query(sessionsRef, where('uid', '==', authUser.uid));
+
+    const unsubSessions = onSnapshot(
+      sessionsQuery,
+      (snap) => {
+        const list: AdminSessionRecord[] = snap.docs.map((d) => {
+          const data = d.data();
+          return {
+            sessionId: d.id,
+            uid: typeof data.uid === 'string' ? data.uid : '',
+            email: typeof data.email === 'string' ? data.email : '',
+            deviceName: typeof data.deviceName === 'string' ? data.deviceName : 'Browser Session',
+            origin: typeof data.origin === 'string' ? data.origin : 'unknown',
+            status: data.status === 'REVOKED' ? 'REVOKED' : 'AUTHORIZED',
+            createdAt: timestampToIso(data.createdAt),
+            lastActiveAt: timestampToIso(data.lastActiveAt),
+            isCurrent: d.id === currentSessionId,
+          };
+        });
+        list.sort((a, b) => {
+          if (a.isCurrent !== b.isCurrent) return a.isCurrent ? -1 : 1;
+          if (a.status !== b.status) return a.status === 'AUTHORIZED' ? -1 : 1;
+          return b.lastActiveAt.localeCompare(a.lastActiveAt);
+        });
+        setActiveSessions(list);
+      },
+      (err) => {
+        setError(getFriendlyFirestoreError(err));
+        handleFirestoreError(err, OperationType.LIST, 'adminSessions');
+      }
+    );
+
+    return () => unsubSessions();
+  }, [authReady, checkingRole, isAdmin, sessionAuthorized, authUser, isOwner, currentSessionId]);
 
   // Subscribe to public live game state (/games/main) and registered cards (/cards)
   useEffect(() => {
@@ -242,6 +439,11 @@ export function useBingoGame() {
       return;
     }
 
+    if (isOwner && !sessionAuthorized) {
+      setClaims([]);
+      return;
+    }
+
     const claimsRef = collection(db, 'claims');
     const claimsQuery = isOwner
       ? claimsRef
@@ -276,7 +478,7 @@ export function useBingoGame() {
     );
 
     return () => unsubClaims();
-  }, [authReady, checkingRole, authUser, isOwner]);
+  }, [authReady, checkingRole, authUser, isOwner, sessionAuthorized]);
 
   // Ensure /games/main and initial 12 cards are seeded in Firestore once an admin unlocks
   const ensureGameSeeded = useCallback(async () => {
@@ -321,10 +523,10 @@ export function useBingoGame() {
   }, []);
 
   useEffect(() => {
-    if (isAdmin && gameDocExists === false) {
+    if (isAdmin && sessionAuthorized && gameDocExists === false) {
       void ensureGameSeeded();
     }
-  }, [isAdmin, gameDocExists, ensureGameSeeded]);
+  }, [isAdmin, sessionAuthorized, gameDocExists, ensureGameSeeded]);
 
   const gameState: BingoGameState = {
     ...gameMeta,
@@ -333,12 +535,94 @@ export function useBingoGame() {
   };
 
   const loginWithGoogle = useCallback(async (): Promise<void> => {
-    await signInWithPopup(auth, googleProvider);
+    localLogoutRef.current = false;
+    justSignedInRef.current = true;
+    setSessionNotice(null);
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (err) {
+      justSignedInRef.current = false;
+      throw err;
+    }
   }, []);
 
   const logoutAdmin = useCallback(async (): Promise<void> => {
+    localLogoutRef.current = true;
+    setSessionNotice(null);
+    if (currentSessionId) {
+      try {
+        await updateDoc(doc(db, 'adminSessions', currentSessionId), {
+          status: 'REVOKED',
+          lastActiveAt: serverTimestamp(),
+        });
+      } catch {
+        // Proceed with local sign-out even if remote update fails
+      }
+    }
+    setSessionAuthorized(false);
     await signOut(auth);
+  }, [currentSessionId]);
+
+  const revokeDeviceSession = useCallback(
+    async (sessionId: string): Promise<void> => {
+      if (sessionId === currentSessionId) {
+        await logoutAdmin();
+        return;
+      }
+      const path = `adminSessions/${sessionId}`;
+      try {
+        await updateDoc(doc(db, 'adminSessions', sessionId), {
+          status: 'REVOKED',
+          lastActiveAt: serverTimestamp(),
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, path);
+      }
+    },
+    [currentSessionId, logoutAdmin]
+  );
+
+  const authorizeDeviceSession = useCallback(async (sessionId: string): Promise<void> => {
+    const path = `adminSessions/${sessionId}`;
+    try {
+      await updateDoc(doc(db, 'adminSessions', sessionId), {
+        status: 'AUTHORIZED',
+        lastActiveAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, path);
+    }
   }, []);
+
+  const removeDeviceSession = useCallback(async (sessionId: string): Promise<void> => {
+    const path = `adminSessions/${sessionId}`;
+    try {
+      await deleteDoc(doc(db, 'adminSessions', sessionId));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, path);
+    }
+  }, []);
+
+  const revokeAllOtherSessions = useCallback(async (): Promise<number> => {
+    const targets = activeSessions.filter(
+      (s) => !s.isCurrent && s.status === 'AUTHORIZED'
+    );
+    if (targets.length === 0) return 0;
+
+    const batch = writeBatch(db);
+    for (const target of targets) {
+      batch.update(doc(db, 'adminSessions', target.sessionId), {
+        status: 'REVOKED',
+        lastActiveAt: serverTimestamp(),
+      });
+    }
+    try {
+      await batch.commit();
+      return targets.length;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, 'adminSessions');
+    }
+  }, [activeSessions]);
 
   const drawBall = useCallback(async (): Promise<number | null> => {
     const calledSet = new Set(gameMeta.calledNumbers);
@@ -715,8 +999,13 @@ export function useBingoGame() {
     loading,
     error,
     authState,
+    activeSessions,
     loginWithGoogle,
     logoutAdmin,
+    revokeDeviceSession,
+    authorizeDeviceSession,
+    removeDeviceSession,
+    revokeAllOtherSessions,
     drawBall,
     toggleNumber,
     undoLastCall,

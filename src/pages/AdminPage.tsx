@@ -13,10 +13,15 @@ import {
   Pause,
   LogOut,
   Settings,
+  Laptop,
 } from 'lucide-react';
-import { AdminSettingsModal } from '../components/AdminSettingsModal';
+import { AdminSettingsModal, type AdminSettingsTab } from '../components/AdminSettingsModal';
 import { PatternMiniGrid } from '../components/PatternMiniGrid';
-import type { AdminAuthState, DelegatedAdminRecord } from '../hooks/useBingoGame';
+import type {
+  AdminAuthState,
+  AdminSessionRecord,
+  DelegatedAdminRecord,
+} from '../hooks/useBingoGame';
 import { getFriendlyFirestoreError } from '../firebase';
 import {
   BINGO_LETTERS,
@@ -38,6 +43,7 @@ import { playBallChime, playBingoFanfare } from '../lib/sound';
 interface AdminPageProps {
   gameState: BingoGameState;
   authState: AdminAuthState;
+  activeSessions: AdminSessionRecord[];
   soundEnabled: boolean;
   onToggleSound: () => void;
   onDrawBall: () => Promise<number | null>;
@@ -57,6 +63,10 @@ interface AdminPageProps {
   onClearClaims: () => Promise<void>;
   onInspectCard: (cardId: string, grid: BingoGrid) => void;
   onLogout: () => Promise<void>;
+  onRevokeSession: (sessionId: string) => Promise<void>;
+  onAuthorizeSession: (sessionId: string) => Promise<void>;
+  onRemoveSession: (sessionId: string) => Promise<void>;
+  onRevokeAllOtherSessions: () => Promise<number>;
   onListDelegatedAdmins: () => Promise<DelegatedAdminRecord[]>;
   onAddDelegatedAdmin: (payload: {
     uid: string;
@@ -69,6 +79,7 @@ interface AdminPageProps {
 export const AdminPage: React.FC<AdminPageProps> = ({
   gameState,
   authState,
+  activeSessions,
   soundEnabled,
   onToggleSound,
   onDrawBall,
@@ -83,12 +94,17 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   onClearClaims,
   onInspectCard,
   onLogout,
+  onRevokeSession,
+  onAuthorizeSession,
+  onRemoveSession,
+  onRevokeAllOtherSessions,
   onListDelegatedAdmins,
   onAddDelegatedAdmin,
   onRemoveDelegatedAdmin,
 }) => {
   const [confirmReset, setConfirmReset] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<AdminSettingsTab>('devices');
   const [autoIntervalSec, setAutoIntervalSec] = useState<number>(0);
   const [countdown, setCountdown] = useState<number>(0);
   const [titleDraft, setTitleDraft] = useState(gameState.roundTitle);
@@ -168,6 +184,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 
   const winningCardCount = cardStandings.filter((s) => s.evalRes.isBingo).length;
   const pendingClaimsCount = gameState.claims.filter((c) => c.status === 'PENDING').length;
+  const authorizedDeviceCount = activeSessions.filter((s) => s.status === 'AUTHORIZED').length;
 
   const handleDrawClick = async () => {
     if (busyDraw || gameState.calledNumbers.length >= 75) return;
@@ -278,13 +295,13 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           </h1>
         </div>
 
-        <form onSubmit={handleTitleSave} className="flex items-center gap-2">
+        <form onSubmit={handleTitleSave} className="flex flex-wrap items-center gap-2">
           <input
             type="text"
             value={titleDraft}
             onChange={(e) => setTitleDraft(e.target.value)}
             aria-label="Session title"
-            className="w-56 rounded-lg border border-[#D8D8D2] bg-white px-3 py-2 text-xs font-medium text-[#141923] focus:border-[#141923] focus:outline-none"
+            className="w-48 sm:w-56 rounded-lg border border-[#D8D8D2] bg-white px-3 py-2 text-xs font-medium text-[#141923] focus:border-[#141923] focus:outline-none"
           />
           <button
             type="submit"
@@ -304,7 +321,21 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => setShowSettings(true)}
+            onClick={() => {
+              setSettingsTab('devices');
+              setShowSettings(true);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#D8D8D2] bg-white px-3 py-2 text-xs font-semibold text-[#141923] transition-colors hover:bg-[#F1F1ED] whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Laptop className="h-3.5 w-3.5 text-[#15803D]" />
+            Devices ({authorizedDeviceCount})
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setSettingsTab('preferences');
+              setShowSettings(true);
+            }}
             className="inline-flex items-center gap-1.5 rounded-lg border border-[#D8D8D2] bg-white px-3 py-2 text-xs font-semibold text-[#141923] transition-colors hover:bg-[#F1F1ED] whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Settings className="h-3.5 w-3.5" />
@@ -867,9 +898,15 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 
       <AdminSettingsModal
         open={showSettings}
+        initialTab={settingsTab}
         onClose={() => setShowSettings(false)}
         authState={authState}
         gameState={gameState}
+        activeSessions={activeSessions}
+        onRevokeSession={onRevokeSession}
+        onAuthorizeSession={onAuthorizeSession}
+        onRemoveSession={onRemoveSession}
+        onRevokeAllOtherSessions={onRevokeAllOtherSessions}
         onUpdateSettings={onUpdateSettings}
         onListDelegatedAdmins={onListDelegatedAdmins}
         onAddDelegatedAdmin={onAddDelegatedAdmin}
