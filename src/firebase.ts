@@ -66,6 +66,16 @@ export function handleFirestoreError(
 
 export function getFriendlyFirestoreError(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err);
+  if (raw.includes('auth/unauthorized-domain')) {
+    const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+    return `Domain "${host}" is not authorized in Firebase Authentication yet. Add it under Authentication → Settings → Authorized domains for project "${firebaseConfig.projectId}".`;
+  }
+  if (raw.includes('auth/popup-blocked')) {
+    return 'Sign-in popup was blocked by your browser. Allow popups for this page and try again.';
+  }
+  if (raw.includes('auth/popup-closed-by-user') || raw.includes('auth/cancelled-popup-request')) {
+    return 'Google sign-in popup was closed before completing.';
+  }
   try {
     const parsed = JSON.parse(raw) as Partial<FirestoreErrorInfo>;
     if (typeof parsed.error === 'string') {
@@ -82,6 +92,8 @@ export function getFriendlyFirestoreError(err: unknown): string {
   }
   return raw;
 }
+
+export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
 
 export async function testConnection(): Promise<boolean> {
   try {

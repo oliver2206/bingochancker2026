@@ -1,7 +1,20 @@
 import React, { useState } from 'react';
-import { Check, Copy, Lock, LogOut, ShieldAlert, ShieldCheck, XCircle } from 'lucide-react';
+import {
+  Check,
+  Copy,
+  ExternalLink,
+  Lock,
+  LogOut,
+  ShieldAlert,
+  ShieldCheck,
+  XCircle,
+} from 'lucide-react';
 import type { AdminAuthState } from '../hooks/useBingoGame';
-import { BOOTSTRAPPED_ADMIN_EMAIL, getFriendlyFirestoreError } from '../firebase';
+import {
+  BOOTSTRAPPED_ADMIN_EMAIL,
+  FIREBASE_PROJECT_ID,
+  getFriendlyFirestoreError,
+} from '../firebase';
 
 interface AdminAuthGateProps {
   authState: AdminAuthState;
@@ -18,17 +31,37 @@ export const AdminAuthGate: React.FC<AdminAuthGateProps> = ({
 }) => {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [isUnauthorizedDomain, setIsUnauthorizedDomain] = useState(false);
   const [copiedUid, setCopiedUid] = useState(false);
+  const [copiedDomain, setCopiedDomain] = useState(false);
 
   const handleGoogleSignIn = async () => {
     setError(null);
+    setIsUnauthorizedDomain(false);
     setSubmitting(true);
     try {
       await onLoginWithGoogle();
     } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes('auth/unauthorized-domain')) {
+        setIsUnauthorizedDomain(true);
+      }
       setError(getFriendlyFirestoreError(err));
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const currentHost = typeof window !== 'undefined' ? window.location.hostname : '';
+
+  const handleCopyDomain = async () => {
+    if (!currentHost) return;
+    try {
+      await navigator.clipboard.writeText(currentHost);
+      setCopiedDomain(true);
+      window.setTimeout(() => setCopiedDomain(false), 1800);
+    } catch {
+      // Ignore clipboard failure
     }
   };
 
@@ -75,9 +108,44 @@ export const AdminAuthGate: React.FC<AdminAuthGateProps> = ({
         </div>
 
         {error && (
-          <div className="mb-4 flex items-start gap-2 rounded-lg border border-[#DC2626]/30 bg-[#FEF2F2] px-3.5 py-2.5 text-xs font-medium text-[#DC2626]">
-            <XCircle className="mt-0.5 h-4 w-4 shrink-0" />
-            <span>{error}</span>
+          <div className="mb-4 rounded-lg border border-[#DC2626]/30 bg-[#FEF2F2] px-3.5 py-2.5 text-xs font-medium text-[#DC2626]">
+            <div className="flex items-start gap-2">
+              <XCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{error}</span>
+            </div>
+            {isUnauthorizedDomain && currentHost && (
+              <div className="mt-2.5 space-y-2 border-t border-[#DC2626]/20 pt-2.5 text-[#141923]">
+                <div className="flex items-center justify-between gap-2 rounded-md border border-[#E4E4E0] bg-white px-2.5 py-1.5">
+                  <span className="truncate font-mono text-[11px]">{currentHost}</span>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyDomain()}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#141923] hover:text-[#C81E1E] shrink-0 cursor-pointer"
+                  >
+                    {copiedDomain ? (
+                      <>
+                        <Check className="h-3 w-3 text-[#15803D]" />
+                        Copied
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3 w-3" />
+                        Copy Domain
+                      </>
+                    )}
+                  </button>
+                </div>
+                <a
+                  href={`https://console.firebase.google.com/project/${FIREBASE_PROJECT_ID}/authentication/settings`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#C81E1E] hover:underline underline-offset-4"
+                >
+                  Open Firebase Authorized Domains
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              </div>
+            )}
           </div>
         )}
 
