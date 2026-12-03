@@ -1,0 +1,248 @@
+{
+  "entities": {
+    "BingoGame": {
+      "title": "BingoGame",
+      "description": "Live 75-ball bingo round state, called numbers, and active winning pattern configuration.",
+      "type": "object",
+      "properties": {
+        "roundNumber": {
+          "type": "integer",
+          "description": "Current round counter starting at 1."
+        },
+        "roundTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Display title for the active bingo session."
+        },
+        "calledNumbers": {
+          "type": "array",
+          "description": "Ordered list of called bingo numbers (1-75, max 75 entries)."
+        },
+        "pattern": {
+          "type": "string",
+          "enum": [
+            "LETTER_U",
+            "LETTER_N",
+            "ANY_LINE",
+            "FOUR_CORNERS",
+            "X_PATTERN",
+            "PLUS_SIGN",
+            "OUTER_FRAME",
+            "BLACKOUT",
+            "CUSTOM",
+            "ROW_ONLY",
+            "COLUMN_ONLY"
+          ],
+          "description": "Active winning pattern identifier."
+        },
+        "customPatternFlat": {
+          "type": "array",
+          "description": "Flattened 25-boolean 5x5 custom winning pattern mask."
+        },
+        "freeSpaceEnabled": {
+          "type": "boolean",
+          "description": "Whether the center star cell is automatically marked free."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest round update."
+        }
+      },
+      "required": [
+        "roundNumber",
+        "roundTitle",
+        "calledNumbers",
+        "pattern",
+        "customPatternFlat",
+        "freeSpaceEnabled",
+        "updatedAt"
+      ]
+    },
+    "BingoCard": {
+      "title": "BingoCard",
+      "description": "Registered 5x5 bingo card belonging to a bingo game session.",
+      "type": "object",
+      "properties": {
+        "gameId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Parent game document ID."
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Human-readable card label or table assignment."
+        },
+        "gridFlat": {
+          "type": "array",
+          "description": "Flattened 25-cell array representing the 5x5 B-I-N-G-O numbers (null at center FREE space)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the card was registered."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the card was last updated."
+        }
+      },
+      "required": [
+        "gameId",
+        "label",
+        "gridFlat",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BingoClaim": {
+      "title": "BingoClaim",
+      "description": "Player bingo win verification claim submitted for admin review.",
+      "type": "object",
+      "properties": {
+        "gameId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Parent game document ID."
+        },
+        "cardId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Card identifier associated with the claim."
+        },
+        "playerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 50,
+          "description": "Player name entered when submitting the claim."
+        },
+        "submittedByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the user who submitted the claim."
+        },
+        "gridFlat": {
+          "type": "array",
+          "description": "Flattened 25-cell array of the claimed 5x5 card."
+        },
+        "isValid": {
+          "type": "boolean",
+          "description": "Whether the card matched the winning pattern at submission time."
+        },
+        "matchedPatternNames": {
+          "type": "array",
+          "description": "List of matched winning pattern names (max 20)."
+        },
+        "missingCount": {
+          "type": "integer",
+          "description": "Closest number of remaining cells needed at submission time (0-25)."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["PENDING", "APPROVED", "REJECTED"],
+          "description": "Admin verification status."
+        },
+        "submittedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the claim was submitted."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the claim status was updated."
+        }
+      },
+      "required": [
+        "gameId",
+        "cardId",
+        "playerName",
+        "submittedByUid",
+        "gridFlat",
+        "isValid",
+        "matchedPatternNames",
+        "missingCount",
+        "status",
+        "submittedAt",
+        "updatedAt"
+      ]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Delegated admin record granting Admin Control access by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the delegated admin."
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 120,
+          "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$",
+          "description": "Google account email of the delegated admin."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Display label for this admin."
+        },
+        "addedByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the owner who added this admin."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when admin access was granted."
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "addedByUid",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/games/{gameId}": {
+      "schema": {
+        "$ref": "#/entities/BingoGame"
+      },
+      "description": "Stores live bingo session state (primary round lives at /games/main)."
+    },
+    "/cards/{cardId}": {
+      "schema": {
+        "$ref": "#/entities/BingoCard"
+      },
+      "description": "Stores registered 5x5 bingo cards belonging to /games/main."
+    },
+    "/claims/{claimId}": {
+      "schema": {
+        "$ref": "#/entities/BingoClaim"
+      },
+      "description": "Stores player win verification claims for admin review."
+    },
+    "/admins/{adminId}": {
+      "schema": {
+        "$ref": "#/entities/AdminUser"
+      },
+      "description": "Stores delegated admin UIDs authorized by the owner."
+    }
+  }
+}

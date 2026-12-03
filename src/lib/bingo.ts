@@ -497,3 +497,71 @@ export function createInitialCards(count = 12): BingoCardRecord[] {
   }
   return cards;
 }
+
+export const BLUEPRINT_CONSTRAINTS = {
+  ROUND_TITLE_MIN: 1,
+  ROUND_TITLE_MAX: 80,
+  CARD_LABEL_MIN: 1,
+  CARD_LABEL_MAX: 60,
+  PLAYER_NAME_MIN: 1,
+  PLAYER_NAME_MAX: 50,
+  ID_MAX: 64,
+  UID_MAX: 128,
+  EMAIL_MAX: 120,
+  DISPLAY_NAME_MAX: 60,
+  ID_PATTERN: /^[a-zA-Z0-9_-]+$/,
+  EMAIL_PATTERN: /^[^\s@]+@[^\s@]+\.[^\s@]+$/,
+} as const;
+
+export function gridToFlat(grid: BingoGrid): (number | null)[] {
+  const flat: (number | null)[] = [];
+  for (let r = 0; r < 5; r++) {
+    for (let c = 0; c < 5; c++) {
+      const val = grid[r]?.[c] ?? null;
+      flat.push(val === null || !Number.isInteger(val) ? null : val);
+    }
+  }
+  return flat;
+}
+
+export function flatToGrid(flat: unknown): BingoGrid {
+  if (!Array.isArray(flat) || flat.length !== 25) {
+    return generateRandomCardGrid();
+  }
+  const grid: BingoGrid = [];
+  for (let r = 0; r < 5; r++) {
+    const row: (number | null)[] = [];
+    for (let c = 0; c < 5; c++) {
+      const val = flat[r * 5 + c];
+      row.push(typeof val === 'number' && Number.isInteger(val) ? val : null);
+    }
+    grid.push(row);
+  }
+  return grid;
+}
+
+export function maskToFlat(mask: boolean[][]): boolean[] {
+  const flat: boolean[] = [];
+  for (let r = 0; r < 5; r++) {
+    for (let c = 0; c < 5; c++) {
+      flat.push(Boolean(mask[r]?.[c]));
+    }
+  }
+  return flat;
+}
+
+export function flatToMask(flat: unknown): boolean[][] {
+  if (!Array.isArray(flat) || flat.length !== 25) {
+    return createDefaultCustomPattern();
+  }
+  const mask: boolean[][] = [];
+  for (let r = 0; r < 5; r++) {
+    const row: boolean[] = [];
+    for (let c = 0; c < 5; c++) {
+      row.push(Boolean(flat[r * 5 + c]));
+    }
+    mask.push(row);
+  }
+  return mask;
+}
+

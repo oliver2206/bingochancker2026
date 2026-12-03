@@ -1,153 +1,137 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, KeyRound, Mail, ShieldCheck, User, X, XCircle } from 'lucide-react';
-import type { AdminAccountDetails } from '../hooks/useBingoGame';
+import {
+  CheckCircle2,
+  Plus,
+  ShieldCheck,
+  Trash2,
+  UserCheck,
+  X,
+  XCircle,
+} from 'lucide-react';
+import type { AdminAuthState, DelegatedAdminRecord } from '../hooks/useBingoGame';
+import { getFriendlyFirestoreError } from '../firebase';
+import { BLUEPRINT_CONSTRAINTS, type BingoGameState } from '../lib/bingo';
 
 interface AdminSettingsModalProps {
   open: boolean;
   onClose: () => void;
-  onLoadAccount: () => Promise<AdminAccountDetails>;
-  onUpdateAccount: (username: string, recoveryEmail: string) => Promise<AdminAccountDetails>;
-  onRequestEmailCode: () => Promise<{ sentTo: string | null; expiresInMinutes: number }>;
-  onChangePassword: (payload: {
-    method: 'current_password' | 'email_code';
-    currentPassword?: string;
-    code?: string;
-    newPassword: string;
-    confirmPassword: string;
-  }) => Promise<string>;
+  authState: AdminAuthState;
+  gameState: BingoGameState;
+  onUpdateSettings: (settings: {
+    roundTitle?: string;
+    freeSpaceEnabled?: boolean;
+  }) => Promise<void>;
+  onListDelegatedAdmins: () => Promise<DelegatedAdminRecord[]>;
+  onAddDelegatedAdmin: (payload: {
+    uid: string;
+    email: string;
+    displayName: string;
+  }) => Promise<void>;
+  onRemoveDelegatedAdmin: (uid: string) => Promise<void>;
 }
 
 export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
   open,
   onClose,
-  onLoadAccount,
-  onUpdateAccount,
-  onRequestEmailCode,
-  onChangePassword,
+  authState,
+  gameState,
+  onUpdateSettings,
+  onListDelegatedAdmins,
+  onAddDelegatedAdmin,
+  onRemoveDelegatedAdmin,
 }) => {
-  const [account, setAccount] = useState<AdminAccountDetails | null>(null);
-  const [loadingAccount, setLoadingAccount] = useState(false);
+  const [roundTitleDraft, setRoundTitleDraft] = useState(gameState.roundTitle);
+  const [freeSpaceDraft, setFreeSpaceDraft] = useState(gameState.freeSpaceEnabled);
+  const [savingGamePrefs, setSavingGamePrefs] = useState(false);
+  const [prefsFeedback, setPrefsFeedback] = useState<string | null>(null);
+  const [prefsError, setPrefsError] = useState<string | null>(null);
 
-  const [usernameDraft, setUsernameDraft] = useState('');
-  const [emailDraft, setEmailDraft] = useState('');
-  const [savingProfile, setSavingProfile] = useState(false);
-  const [profileFeedback, setProfileFeedback] = useState<string | null>(null);
-  const [profileError, setProfileError] = useState<string | null>(null);
-
-  const [pwMethod, setPwMethod] = useState<'email_code' | 'current_password'>('email_code');
-  const [currentPassword, setCurrentPassword] = useState('');
-  const [emailCode, setEmailCode] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-  const [sendingCode, setSendingCode] = useState(false);
-  const [codeFeedback, setCodeFeedback] = useState<string | null>(null);
-  const [savingPassword, setSavingPassword] = useState(false);
-  const [pwFeedback, setPwFeedback] = useState<string | null>(null);
-  const [pwError, setPwError] = useState<string | null>(null);
+  const [delegatedAdmins, setDelegatedAdmins] = useState<DelegatedAdminRecord[]>([]);
+  const [loadingAdmins, setLoadingAdmins] = useState(false);
+  const [newUid, setNewUid] = useState('');
+  const [newEmail, setNewEmail] = useState('');
+  const [newDisplayName, setNewDisplayName] = useState('');
+  const [savingAdmin, setSavingAdmin] = useState(false);
+  const [adminError, setAdminError] = useState<string | null>(null);
+  const [adminFeedback, setAdminFeedback] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
-    setLoadingAccount(true);
-    setProfileError(null);
-    setProfileFeedback(null);
-    setPwError(null);
-    setPwFeedback(null);
-    setCodeFeedback(null);
+    setRoundTitleDraft(gameState.roundTitle);
+    setFreeSpaceDraft(gameState.freeSpaceEnabled);
+    setPrefsError(null);
+    setPrefsFeedback(null);
+    setAdminError(null);
+    setAdminFeedback(null);
 
-    void onLoadAccount()
-      .then((details) => {
-        setAccount(details);
-        setUsernameDraft(details.username);
-        setEmailDraft(details.recoveryEmail);
-      })
-      .catch((err: unknown) => {
-        setProfileError(err instanceof Error ? err.message : 'Unable to load admin settings.');
-      })
-      .finally(() => {
-        setLoadingAccount(false);
-      });
-  }, [open, onLoadAccount]);
+    if (authState.isOwner) {
+      setLoadingAdmins(true);
+      void onListDelegatedAdmins()
+        .then((list) => setDelegatedAdmins(list))
+        .catch((err: unknown) => setAdminError(getFriendlyFirestoreError(err)))
+        .finally(() => setLoadingAdmins(false));
+    }
+  }, [open, gameState.roundTitle, gameState.freeSpaceEnabled, authState.isOwner, onListDelegatedAdmins]);
 
   if (!open) return null;
 
-  const isEnvManaged = account?.mode === 'env';
-
-  const handleSaveProfile = async (e: React.FormEvent) => {
+  const handleSavePrefs = async (e: React.FormEvent) => {
     e.preventDefault();
-    setProfileError(null);
-    setProfileFeedback(null);
-    setSavingProfile(true);
+    setPrefsError(null);
+    setPrefsFeedback(null);
+    const trimmed = roundTitleDraft.trim().slice(0, BLUEPRINT_CONSTRAINTS.ROUND_TITLE_MAX);
+    if (!trimmed) {
+      setPrefsError('Session title cannot be empty.');
+      return;
+    }
+
+    setSavingGamePrefs(true);
     try {
-      const updated = await onUpdateAccount(usernameDraft.trim(), emailDraft.trim());
-      setAccount(updated);
-      setUsernameDraft(updated.username);
-      setEmailDraft(updated.recoveryEmail);
-      setProfileFeedback('Admin account settings saved.');
-    } catch (err: unknown) {
-      setProfileError(err instanceof Error ? err.message : 'Could not update settings.');
-    } finally {
-      setSavingProfile(false);
-    }
-  };
-
-  const handleSendCode = async () => {
-    setPwError(null);
-    setPwFeedback(null);
-    setCodeFeedback(null);
-    setSendingCode(true);
-    try {
-      const res = await onRequestEmailCode();
-      setCodeFeedback(
-        `6-digit verification code sent to ${res.sentTo ?? 'your recovery email'}. Expires in ${res.expiresInMinutes} minutes.`
-      );
-    } catch (err: unknown) {
-      setPwError(err instanceof Error ? err.message : 'Failed to send verification code.');
-    } finally {
-      setSendingCode(false);
-    }
-  };
-
-  const handleSubmitPasswordChange = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setPwError(null);
-    setPwFeedback(null);
-
-    if (pwMethod === 'email_code' && !/^\d{6}$/.test(emailCode.trim())) {
-      setPwError('Enter the 6-digit verification code from your email.');
-      return;
-    }
-    if (pwMethod === 'current_password' && !currentPassword) {
-      setPwError('Enter your current admin password.');
-      return;
-    }
-    if (newPassword.length < 6) {
-      setPwError('New password must be at least 6 characters.');
-      return;
-    }
-    if (newPassword !== confirmPassword) {
-      setPwError('New passwords do not match.');
-      return;
-    }
-
-    setSavingPassword(true);
-    try {
-      const message = await onChangePassword({
-        method: pwMethod,
-        currentPassword: pwMethod === 'current_password' ? currentPassword : undefined,
-        code: pwMethod === 'email_code' ? emailCode.trim() : undefined,
-        newPassword,
-        confirmPassword,
+      await onUpdateSettings({
+        roundTitle: trimmed,
+        freeSpaceEnabled: freeSpaceDraft,
       });
-      setPwFeedback(message);
-      setCurrentPassword('');
-      setEmailCode('');
-      setNewPassword('');
-      setConfirmPassword('');
-      setCodeFeedback(null);
+      setPrefsFeedback('Session settings saved to Firestore.');
     } catch (err: unknown) {
-      setPwError(err instanceof Error ? err.message : 'Could not change password.');
+      setPrefsError(getFriendlyFirestoreError(err));
     } finally {
-      setSavingPassword(false);
+      setSavingGamePrefs(false);
+    }
+  };
+
+  const handleAddAdmin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAdminError(null);
+    setAdminFeedback(null);
+    setSavingAdmin(true);
+    try {
+      await onAddDelegatedAdmin({
+        uid: newUid,
+        email: newEmail,
+        displayName: newDisplayName,
+      });
+      const updated = await onListDelegatedAdmins();
+      setDelegatedAdmins(updated);
+      setNewUid('');
+      setNewEmail('');
+      setNewDisplayName('');
+      setAdminFeedback('Co-admin added.');
+    } catch (err: unknown) {
+      setAdminError(getFriendlyFirestoreError(err));
+    } finally {
+      setSavingAdmin(false);
+    }
+  };
+
+  const handleRemoveAdmin = async (uid: string) => {
+    setAdminError(null);
+    setAdminFeedback(null);
+    try {
+      await onRemoveDelegatedAdmin(uid);
+      setDelegatedAdmins((prev) => prev.filter((a) => a.uid !== uid));
+      setAdminFeedback('Co-admin access revoked.');
+    } catch (err: unknown) {
+      setAdminError(getFriendlyFirestoreError(err));
     }
   };
 
@@ -158,10 +142,10 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
       aria-modal="true"
       aria-labelledby="admin-settings-title"
     >
-      <div className="max-h-[90vh] w-full max-w-[560px] overflow-y-auto rounded-xl border border-[#E4E4E0] bg-white p-6">
+      <div className="max-h-[90vh] w-full max-w-[580px] overflow-y-auto rounded-xl border border-[#E4E4E0] bg-white p-6">
         <div className="flex items-start justify-between gap-4 border-b border-[#EEEEEA] pb-4">
           <div>
-            <p className="text-xs font-medium text-[#5C6470]">Admin Account & Security</p>
+            <p className="text-xs font-medium text-[#5C6470]">Admin Account & Session Settings</p>
             <h2
               id="admin-settings-title"
               className="mt-0.5 font-display text-xl font-bold text-[#141923]"
@@ -179,297 +163,197 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
           </button>
         </div>
 
-        {loadingAccount ? (
-          <p className="py-10 text-center text-sm text-[#5C6470]">Loading admin settings...</p>
-        ) : (
-          <div className="mt-5 space-y-6">
-            {isEnvManaged && (
-              <div className="rounded-lg border border-[#D97706]/30 bg-[#FFFBEB] px-4 py-3 text-xs leading-relaxed text-[#92400E]">
-                Admin credentials are currently managed by the <span className="font-mono">ADMIN_PASSWORD</span> environment secret. Remove <span className="font-mono">ADMIN_PASSWORD</span> from Secrets to manage credentials and email password changes from this panel.
+        <div className="mt-5 space-y-6">
+          {/* Active Google Account Info */}
+          <div className="rounded-lg border border-[#E4E4E0] bg-[#FAFAF8] p-4">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <UserCheck className="h-4 w-4 text-[#15803D]" />
+                <div>
+                  <p className="text-xs font-semibold text-[#141923]">
+                    {authState.displayName || authState.email}
+                  </p>
+                  <p className="text-[11px] text-[#5C6470]">{authState.email}</p>
+                </div>
+              </div>
+              <span className="rounded-md border border-[#15803D]/25 bg-[#ECFDF5] px-2.5 py-1 text-[11px] font-semibold text-[#15803D]">
+                {authState.isOwner ? 'Hall Owner' : 'Co-Admin'}
+              </span>
+            </div>
+            {authState.uid && (
+              <p className="mt-2 font-mono text-[11px] text-[#5C6470]">UID: {authState.uid}</p>
+            )}
+          </div>
+
+          {/* Hall & Round Settings */}
+          <form onSubmit={handleSavePrefs} className="space-y-4">
+            <h3 className="font-display text-sm font-bold text-[#141923]">
+              Hall Session Preferences
+            </h3>
+
+            {prefsError && (
+              <div className="flex items-center gap-2 rounded-lg border border-[#DC2626]/30 bg-[#FEF2F2] px-3 py-2 text-xs font-medium text-[#DC2626]">
+                <XCircle className="h-4 w-4 shrink-0" />
+                <span>{prefsError}</span>
               </div>
             )}
 
-            {/* Profile & Recovery Email Section */}
-            <form onSubmit={handleSaveProfile} className="space-y-4">
-              <h3 className="font-display text-sm font-bold text-[#141923]">
-                Admin Profile & Recovery Email
-              </h3>
+            {prefsFeedback && (
+              <div className="flex items-center gap-2 rounded-lg border border-[#15803D]/30 bg-[#ECFDF5] px-3 py-2 text-xs font-medium text-[#15803D]">
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
+                <span>{prefsFeedback}</span>
+              </div>
+            )}
 
-              {profileError && (
-                <div className="flex items-center gap-2 rounded-lg border border-[#DC2626]/30 bg-[#FEF2F2] px-3 py-2 text-xs font-medium text-[#DC2626]">
-                  <XCircle className="h-4 w-4 shrink-0" />
-                  <span>{profileError}</span>
-                </div>
-              )}
+            <div>
+              <label
+                htmlFor="settings-round-title"
+                className="mb-1.5 block text-xs font-semibold text-[#141923]"
+              >
+                Session Title
+              </label>
+              <input
+                id="settings-round-title"
+                type="text"
+                maxLength={BLUEPRINT_CONSTRAINTS.ROUND_TITLE_MAX}
+                value={roundTitleDraft}
+                onChange={(e) => {
+                  setRoundTitleDraft(e.target.value);
+                  setPrefsError(null);
+                  setPrefsFeedback(null);
+                }}
+                className="w-full rounded-lg border border-[#D8D8D2] bg-[#FAFAF8] px-3 py-2 text-xs font-medium text-[#141923] focus:border-[#141923] focus:bg-white focus:outline-none"
+              />
+            </div>
 
-              {profileFeedback && (
-                <div className="flex items-center gap-2 rounded-lg border border-[#15803D]/30 bg-[#ECFDF5] px-3 py-2 text-xs font-medium text-[#15803D]">
-                  <CheckCircle2 className="h-4 w-4 shrink-0" />
-                  <span>{profileFeedback}</span>
-                </div>
-              )}
+            <label className="flex items-center justify-between gap-3 rounded-lg border border-[#E4E4E0] bg-[#FAFAF8] px-3.5 py-2.5 cursor-pointer">
+              <div>
+                <p className="text-xs font-semibold text-[#141923]">Center FREE Space</p>
+                <p className="text-[11px] text-[#5C6470]">
+                  Automatically mark the center star square on all 5×5 cards.
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                checked={freeSpaceDraft}
+                onChange={(e) => {
+                  setFreeSpaceDraft(e.target.checked);
+                  setPrefsError(null);
+                  setPrefsFeedback(null);
+                }}
+                className="h-4 w-4 accent-[#115E35]"
+              />
+            </label>
 
-              <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
-                <div>
-                  <label
-                    htmlFor="settings-username"
-                    className="mb-1.5 block text-xs font-semibold text-[#141923]"
-                  >
-                    Admin Username
-                  </label>
-                  <div className="relative">
-                    <User
-                      className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[#8B929E]"
-                      aria-hidden="true"
-                    />
-                    <input
-                      id="settings-username"
-                      type="text"
-                      value={usernameDraft}
-                      disabled={isEnvManaged}
-                      onChange={(e) => {
-                        setUsernameDraft(e.target.value);
-                        setProfileError(null);
-                        setProfileFeedback(null);
-                      }}
-                      className="w-full rounded-lg border border-[#D8D8D2] bg-[#FAFAF8] py-2 pr-3 pl-8.5 text-xs font-medium text-[#141923] focus:border-[#141923] focus:bg-white focus:outline-none disabled:opacity-60"
-                    />
-                  </div>
-                </div>
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={savingGamePrefs}
+                className="rounded-lg bg-[#141923] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#242B38] disabled:opacity-50 cursor-pointer"
+              >
+                {savingGamePrefs ? 'Saving...' : 'Save Preferences'}
+              </button>
+            </div>
+          </form>
 
-                <div>
-                  <label
-                    htmlFor="settings-email"
-                    className="mb-1.5 block text-xs font-semibold text-[#141923]"
-                  >
-                    Recovery Email
-                  </label>
-                  <div className="relative">
-                    <Mail
-                      className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[#8B929E]"
-                      aria-hidden="true"
-                    />
-                    <input
-                      id="settings-email"
-                      type="email"
-                      value={emailDraft}
-                      disabled={isEnvManaged || account?.recoveryEmailFromEnv}
-                      onChange={(e) => {
-                        setEmailDraft(e.target.value);
-                        setProfileError(null);
-                        setProfileFeedback(null);
-                      }}
-                      placeholder="admin@example.com"
-                      className="w-full rounded-lg border border-[#D8D8D2] bg-[#FAFAF8] py-2 pr-3 pl-8.5 text-xs font-medium text-[#141923] placeholder:text-[#8B929E] focus:border-[#141923] focus:bg-white focus:outline-none disabled:opacity-60"
-                    />
-                  </div>
-                </div>
+          {/* Co-Admin Access Control (Owner Only) */}
+          {authState.isOwner && (
+            <div className="space-y-4 border-t border-[#EEEEEA] pt-5">
+              <div>
+                <h3 className="flex items-center gap-1.5 font-display text-sm font-bold text-[#141923]">
+                  <ShieldCheck className="h-4 w-4 text-[#C81E1E]" />
+                  Co-Admin Access Control
+                </h3>
+                <p className="mt-0.5 text-xs text-[#5C6470]">
+                  Authorize additional staff Google accounts by their Firebase UID to call numbers and
+                  manage cards.
+                </p>
               </div>
 
-              {!isEnvManaged && (
-                <div className="flex justify-end">
+              {adminError && (
+                <div className="flex items-center gap-2 rounded-lg border border-[#DC2626]/30 bg-[#FEF2F2] px-3 py-2 text-xs font-medium text-[#DC2626]">
+                  <XCircle className="h-4 w-4 shrink-0" />
+                  <span>{adminError}</span>
+                </div>
+              )}
+
+              {adminFeedback && (
+                <div className="flex items-center gap-2 rounded-lg border border-[#15803D]/30 bg-[#ECFDF5] px-3 py-2 text-xs font-medium text-[#15803D]">
+                  <CheckCircle2 className="h-4 w-4 shrink-0" />
+                  <span>{adminFeedback}</span>
+                </div>
+              )}
+
+              <form onSubmit={handleAddAdmin} className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                <input
+                  type="text"
+                  value={newUid}
+                  onChange={(e) => setNewUid(e.target.value)}
+                  placeholder="Firebase UID"
+                  aria-label="Co-admin Firebase UID"
+                  className="rounded-lg border border-[#D8D8D2] bg-[#FAFAF8] px-3 py-2 font-mono text-xs text-[#141923] placeholder:font-sans focus:border-[#141923] focus:bg-white focus:outline-none"
+                />
+                <input
+                  type="email"
+                  value={newEmail}
+                  onChange={(e) => setNewEmail(e.target.value)}
+                  placeholder="Google email"
+                  aria-label="Co-admin email"
+                  className="rounded-lg border border-[#D8D8D2] bg-[#FAFAF8] px-3 py-2 text-xs text-[#141923] focus:border-[#141923] focus:bg-white focus:outline-none"
+                />
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={newDisplayName}
+                    onChange={(e) => setNewDisplayName(e.target.value)}
+                    placeholder="Name"
+                    aria-label="Co-admin display name"
+                    className="min-w-0 flex-1 rounded-lg border border-[#D8D8D2] bg-[#FAFAF8] px-3 py-2 text-xs text-[#141923] focus:border-[#141923] focus:bg-white focus:outline-none"
+                  />
                   <button
                     type="submit"
-                    disabled={savingProfile}
-                    className="rounded-lg bg-[#141923] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#242B38] disabled:opacity-50 cursor-pointer"
+                    disabled={savingAdmin}
+                    className="inline-flex items-center gap-1 rounded-lg bg-[#C81E1E] px-3 py-2 text-xs font-semibold text-white hover:bg-[#A81818] disabled:opacity-50 shrink-0 cursor-pointer"
                   >
-                    {savingProfile ? 'Saving...' : 'Save Account Details'}
+                    <Plus className="h-3.5 w-3.5" />
+                    Add
                   </button>
                 </div>
-              )}
-            </form>
+              </form>
 
-            {/* Change Password Section */}
-            <form
-              onSubmit={handleSubmitPasswordChange}
-              className="space-y-4 border-t border-[#EEEEEA] pt-5"
-            >
-              <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-                <h3 className="flex items-center gap-1.5 font-display text-sm font-bold text-[#141923]">
-                  <KeyRound className="h-4 w-4 text-[#C81E1E]" />
-                  Change Admin Password
-                </h3>
-
-                <div className="inline-flex rounded-lg border border-[#E4E4E0] bg-[#F7F7F5] p-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPwMethod('email_code');
-                      setPwError(null);
-                    }}
-                    className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      pwMethod === 'email_code'
-                        ? 'bg-white text-[#141923] shadow-xs'
-                        : 'text-[#5C6470] hover:text-[#141923]'
-                    }`}
-                  >
-                    Email Code
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPwMethod('current_password');
-                      setPwError(null);
-                    }}
-                    className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      pwMethod === 'current_password'
-                        ? 'bg-white text-[#141923] shadow-xs'
-                        : 'text-[#5C6470] hover:text-[#141923]'
-                    }`}
-                  >
-                    Current Password
-                  </button>
-                </div>
-              </div>
-
-              {pwError && (
-                <div className="flex items-center gap-2 rounded-lg border border-[#DC2626]/30 bg-[#FEF2F2] px-3 py-2 text-xs font-medium text-[#DC2626]">
-                  <XCircle className="h-4 w-4 shrink-0" />
-                  <span>{pwError}</span>
-                </div>
-              )}
-
-              {pwFeedback && (
-                <div className="flex items-center gap-2 rounded-lg border border-[#15803D]/30 bg-[#ECFDF5] px-3 py-2 text-xs font-medium text-[#15803D]">
-                  <CheckCircle2 className="h-4 w-4 shrink-0" />
-                  <span>{pwFeedback}</span>
-                </div>
-              )}
-
-              {codeFeedback && (
-                <div className="flex items-start gap-2 rounded-lg border border-[#15803D]/30 bg-[#ECFDF5] px-3 py-2 text-xs font-medium text-[#15803D]">
-                  <Mail className="mt-0.5 h-4 w-4 shrink-0" />
-                  <span>{codeFeedback}</span>
-                </div>
-              )}
-
-              {pwMethod === 'email_code' ? (
-                <div className="space-y-3">
-                  <div className="flex flex-col justify-between gap-2.5 rounded-lg border border-[#E4E4E0] bg-[#FAFAF8] p-3 sm:flex-row sm:items-center">
-                    <div className="text-xs text-[#5C6470]">
-                      <p className="font-semibold text-[#141923]">
-                        Target: {account?.recoveryEmail || 'No recovery email saved'}
-                      </p>
-                      {!account?.emailDeliveryConfigured && (
-                        <p className="mt-0.5 text-[11px] text-[#92400E]">
-                          Add <span className="font-mono">RESEND_API_KEY</span> or SMTP settings in Secrets to send email codes.
-                        </p>
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      disabled={isEnvManaged || sendingCode || !account?.recoveryEmail}
-                      onClick={() => void handleSendCode()}
-                      className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#D8D8D2] bg-white px-3 py-1.5 text-xs font-semibold text-[#141923] hover:bg-[#F1F1ED] disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      <Mail className="h-3.5 w-3.5" />
-                      {sendingCode ? 'Sending...' : 'Send 6-Digit Code'}
-                    </button>
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="settings-email-code"
-                      className="mb-1.5 block text-xs font-semibold text-[#141923]"
-                    >
-                      6-Digit Email Verification Code
-                    </label>
-                    <input
-                      id="settings-email-code"
-                      type="text"
-                      inputMode="numeric"
-                      maxLength={6}
-                      disabled={isEnvManaged}
-                      value={emailCode}
-                      onChange={(e) => {
-                        setEmailCode(e.target.value.replace(/\D/g, ''));
-                        setPwError(null);
-                      }}
-                      placeholder="Enter 6-digit code"
-                      className="w-full rounded-lg border border-[#D8D8D2] bg-[#FAFAF8] px-3 py-2 font-mono text-sm font-bold tracking-[0.25em] text-[#141923] placeholder:font-sans placeholder:text-xs placeholder:font-normal placeholder:tracking-normal placeholder:text-[#8B929E] focus:border-[#141923] focus:bg-white focus:outline-none disabled:opacity-60"
-                    />
-                  </div>
-                </div>
+              {loadingAdmins ? (
+                <p className="text-xs text-[#5C6470]">Loading co-admins...</p>
+              ) : delegatedAdmins.length === 0 ? (
+                <p className="text-xs text-[#8B929E]">No co-admins added yet.</p>
               ) : (
-                <div>
-                  <label
-                    htmlFor="settings-current-password"
-                    className="mb-1.5 block text-xs font-semibold text-[#141923]"
-                  >
-                    Current Password
-                  </label>
-                  <input
-                    id="settings-current-password"
-                    type="password"
-                    disabled={isEnvManaged}
-                    value={currentPassword}
-                    onChange={(e) => {
-                      setCurrentPassword(e.target.value);
-                      setPwError(null);
-                    }}
-                    placeholder="Enter current password"
-                    className="w-full rounded-lg border border-[#D8D8D2] bg-[#FAFAF8] px-3 py-2 text-xs text-[#141923] focus:border-[#141923] focus:bg-white focus:outline-none disabled:opacity-60"
-                  />
+                <div className="divide-y divide-[#EEEEEA] rounded-lg border border-[#E4E4E0]">
+                  {delegatedAdmins.map((admin) => (
+                    <div
+                      key={admin.uid}
+                      className="flex items-center justify-between gap-3 px-3.5 py-2.5"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-semibold text-[#141923]">
+                          {admin.displayName}{' '}
+                          <span className="font-normal text-[#5C6470]">({admin.email})</span>
+                        </p>
+                        <p className="truncate font-mono text-[11px] text-[#8B929E]">{admin.uid}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleRemoveAdmin(admin.uid)}
+                        aria-label={`Remove ${admin.displayName}`}
+                        className="rounded-md p-1.5 text-[#5C6470] hover:bg-[#FEF2F2] hover:text-[#DC2626] cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ))}
                 </div>
               )}
-
-              <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
-                <div>
-                  <label
-                    htmlFor="settings-new-password"
-                    className="mb-1.5 block text-xs font-semibold text-[#141923]"
-                  >
-                    New Password
-                  </label>
-                  <input
-                    id="settings-new-password"
-                    type="password"
-                    disabled={isEnvManaged}
-                    value={newPassword}
-                    onChange={(e) => {
-                      setNewPassword(e.target.value);
-                      setPwError(null);
-                    }}
-                    placeholder="Minimum 6 characters"
-                    className="w-full rounded-lg border border-[#D8D8D2] bg-[#FAFAF8] px-3 py-2 text-xs text-[#141923] focus:border-[#141923] focus:bg-white focus:outline-none disabled:opacity-60"
-                  />
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="settings-confirm-password"
-                    className="mb-1.5 block text-xs font-semibold text-[#141923]"
-                  >
-                    Confirm New Password
-                  </label>
-                  <input
-                    id="settings-confirm-password"
-                    type="password"
-                    disabled={isEnvManaged}
-                    value={confirmPassword}
-                    onChange={(e) => {
-                      setConfirmPassword(e.target.value);
-                      setPwError(null);
-                    }}
-                    placeholder="Re-enter new password"
-                    className="w-full rounded-lg border border-[#D8D8D2] bg-[#FAFAF8] px-3 py-2 text-xs text-[#141923] focus:border-[#141923] focus:bg-white focus:outline-none disabled:opacity-60"
-                  />
-                </div>
-              </div>
-
-              <div className="flex justify-end">
-                <button
-                  type="submit"
-                  disabled={isEnvManaged || savingPassword}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#C81E1E] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#A81818] disabled:opacity-45 cursor-pointer"
-                >
-                  <ShieldCheck className="h-3.5 w-3.5" />
-                  {savingPassword ? 'Updating...' : 'Update Password'}
-                </button>
-              </div>
-            </form>
-          </div>
-        )}
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

@@ -22,16 +22,8 @@ export default function App() {
     loading,
     error,
     authState,
-    refreshAuthStatus,
-    loginAdmin,
-    setupAdminPassword,
-    requestResetCode,
-    verifyResetCode,
+    loginWithGoogle,
     logoutAdmin,
-    fetchAdminAccount,
-    updateAdminAccount,
-    requestAdminEmailCode,
-    changeAdminPassword,
     drawBall,
     toggleNumber,
     undoLastCall,
@@ -43,6 +35,9 @@ export default function App() {
     submitClaim,
     resolveClaim,
     clearClaims,
+    listDelegatedAdmins,
+    addDelegatedAdmin,
+    removeDelegatedAdmin,
   } = useBingoGame();
 
   const [activeCardId, setActiveCardId] = useState<string>('CARD-101');
@@ -52,7 +47,7 @@ export default function App() {
   const [cardInitializedFromServer, setCardInitializedFromServer] = useState(false);
   const [inspectTrigger, setInspectTrigger] = useState(0);
 
-  // Sync initial selected card with server's first registered card once loaded
+  // Sync initial selected card with Firestore's first registered card once loaded
   useEffect(() => {
     if (!loading && !cardInitializedFromServer && gameState.cards.length > 0) {
       const first = gameState.cards[0];
@@ -128,7 +123,7 @@ export default function App() {
       {error && (
         <div className="mx-auto mt-4 max-w-[1280px] px-4 sm:px-6">
           <div className="rounded-lg border border-[#DC2626]/25 bg-[#FEF2F2] px-4 py-2.5 text-xs font-medium text-[#DC2626]">
-            Connection notice: {error}
+            Firestore notice: {error}
           </div>
         </div>
       )}
@@ -138,6 +133,7 @@ export default function App() {
           gameState={gameState}
           activeCardId={activeCardId}
           activeGrid={activeGrid}
+          isSignedIn={authState.signedIn}
           onSelectCard={handleSelectCard}
           onUpdateGrid={setActiveGrid}
           onSubmitClaim={submitClaim}
@@ -147,6 +143,7 @@ export default function App() {
       ) : authState.authenticated ? (
         <AdminPage
           gameState={gameState}
+          authState={authState}
           soundEnabled={soundEnabled}
           onToggleSound={() => setSoundEnabled((s) => !s)}
           onDrawBall={drawBall}
@@ -161,26 +158,15 @@ export default function App() {
           onClearClaims={clearClaims}
           onInspectCard={handleInspectFromAdmin}
           onLogout={logoutAdmin}
-          adminUsername={authState.username}
-          onLoadAccount={fetchAdminAccount}
-          onUpdateAccount={updateAdminAccount}
-          onRequestEmailCode={requestAdminEmailCode}
-          onChangePassword={changeAdminPassword}
+          onListDelegatedAdmins={listDelegatedAdmins}
+          onAddDelegatedAdmin={addDelegatedAdmin}
+          onRemoveDelegatedAdmin={removeDelegatedAdmin}
         />
       ) : (
         <AdminAuthGate
-          configured={authState.configured}
-          mode={authState.mode}
-          loading={authState.loading}
-          emailDeliveryConfigured={authState.emailDeliveryConfigured}
-          hasRecoveryEmail={authState.hasRecoveryEmail}
-          maskedRecoveryEmail={authState.maskedRecoveryEmail}
-          backendReachable={authState.backendReachable}
-          onRetryConnection={refreshAuthStatus}
-          onLogin={loginAdmin}
-          onSetup={setupAdminPassword}
-          onRequestResetCode={requestResetCode}
-          onVerifyResetCode={verifyResetCode}
+          authState={authState}
+          onLoginWithGoogle={loginWithGoogle}
+          onLogout={logoutAdmin}
           onReturnToChecker={() => navigateTo('checker')}
         />
       )}

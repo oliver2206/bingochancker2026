@@ -16,7 +16,8 @@ import {
 } from 'lucide-react';
 import { AdminSettingsModal } from '../components/AdminSettingsModal';
 import { PatternMiniGrid } from '../components/PatternMiniGrid';
-import type { AdminAccountDetails } from '../hooks/useBingoGame';
+import type { AdminAuthState, DelegatedAdminRecord } from '../hooks/useBingoGame';
+import { getFriendlyFirestoreError } from '../firebase';
 import {
   BINGO_LETTERS,
   COLUMN_RANGES,
@@ -36,6 +37,7 @@ import { playBallChime, playBingoFanfare } from '../lib/sound';
 
 interface AdminPageProps {
   gameState: BingoGameState;
+  authState: AdminAuthState;
   soundEnabled: boolean;
   onToggleSound: () => void;
   onDrawBall: () => Promise<number | null>;
@@ -55,21 +57,18 @@ interface AdminPageProps {
   onClearClaims: () => Promise<void>;
   onInspectCard: (cardId: string, grid: BingoGrid) => void;
   onLogout: () => Promise<void>;
-  adminUsername: string | null;
-  onLoadAccount: () => Promise<AdminAccountDetails>;
-  onUpdateAccount: (username: string, recoveryEmail: string) => Promise<AdminAccountDetails>;
-  onRequestEmailCode: () => Promise<{ sentTo: string | null; expiresInMinutes: number }>;
-  onChangePassword: (payload: {
-    method: 'current_password' | 'email_code';
-    currentPassword?: string;
-    code?: string;
-    newPassword: string;
-    confirmPassword: string;
-  }) => Promise<string>;
+  onListDelegatedAdmins: () => Promise<DelegatedAdminRecord[]>;
+  onAddDelegatedAdmin: (payload: {
+    uid: string;
+    email: string;
+    displayName: string;
+  }) => Promise<void>;
+  onRemoveDelegatedAdmin: (uid: string) => Promise<void>;
 }
 
 export const AdminPage: React.FC<AdminPageProps> = ({
   gameState,
+  authState,
   soundEnabled,
   onToggleSound,
   onDrawBall,
@@ -84,11 +83,9 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   onClearClaims,
   onInspectCard,
   onLogout,
-  adminUsername,
-  onLoadAccount,
-  onUpdateAccount,
-  onRequestEmailCode,
-  onChangePassword,
+  onListDelegatedAdmins,
+  onAddDelegatedAdmin,
+  onRemoveDelegatedAdmin,
 }) => {
   const [confirmReset, setConfirmReset] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
@@ -182,7 +179,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         playBallChime();
       }
     } catch (err: unknown) {
-      setActionError(err instanceof Error ? err.message : 'Unable to draw ball.');
+      setActionError(getFriendlyFirestoreError(err));
     } finally {
       setBusyDraw(false);
     }
@@ -196,7 +193,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         playBallChime();
       }
     } catch (err: unknown) {
-      setActionError(err instanceof Error ? err.message : 'Unable to toggle number.');
+      setActionError(getFriendlyFirestoreError(err));
     }
   };
 
@@ -259,10 +256,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         <div>
           <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-[#5C6470]">
             <span>Admin Control</span>
-            {adminUsername && (
+            {(authState.displayName || authState.email) && (
               <>
                 <span aria-hidden="true">·</span>
-                <span>Signed in as {adminUsername}</span>
+                <span>Signed in as {authState.displayName || authState.email}</span>
               </>
             )}
             <span aria-hidden="true">·</span>
@@ -871,10 +868,12 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       <AdminSettingsModal
         open={showSettings}
         onClose={() => setShowSettings(false)}
-        onLoadAccount={onLoadAccount}
-        onUpdateAccount={onUpdateAccount}
-        onRequestEmailCode={onRequestEmailCode}
-        onChangePassword={onChangePassword}
+        authState={authState}
+        gameState={gameState}
+        onUpdateSettings={onUpdateSettings}
+        onListDelegatedAdmins={onListDelegatedAdmins}
+        onAddDelegatedAdmin={onAddDelegatedAdmin}
+        onRemoveDelegatedAdmin={onRemoveDelegatedAdmin}
       />
     </main>
   );

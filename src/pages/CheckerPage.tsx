@@ -30,6 +30,7 @@ import {
   type BingoGameState,
   type BingoGrid,
 } from '../lib/bingo';
+import { getFriendlyFirestoreError } from '../firebase';
 import { playBingoFanfare } from '../lib/sound';
 
 type CardFilterTab = 'all' | 'winners' | 'one_away' | 'three_to_go' | 'pinned';
@@ -39,6 +40,7 @@ interface CheckerPageProps {
   gameState: BingoGameState;
   activeCardId: string;
   activeGrid: BingoGrid;
+  isSignedIn: boolean;
   onSelectCard: (cardId: string, grid: BingoGrid) => void;
   onUpdateGrid: (grid: BingoGrid) => void;
   onSubmitClaim: (payload: {
@@ -54,6 +56,7 @@ export const CheckerPage: React.FC<CheckerPageProps> = ({
   gameState,
   activeCardId,
   activeGrid,
+  isSignedIn,
   onSelectCard,
   onUpdateGrid,
   onSubmitClaim,
@@ -265,7 +268,7 @@ export const CheckerPage: React.FC<CheckerPageProps> = ({
         );
       }
     } catch (err: unknown) {
-      setClaimFeedback(err instanceof Error ? err.message : 'Could not submit claim.');
+      setClaimFeedback(getFriendlyFirestoreError(err));
     } finally {
       setSubmittingClaim(false);
     }
@@ -832,7 +835,11 @@ export const CheckerPage: React.FC<CheckerPageProps> = ({
                     className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#141923] px-4 py-2 text-xs font-semibold text-white hover:bg-[#242B38] disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <Send className="h-3.5 w-3.5" />
-                    {submittingClaim ? 'Sending...' : 'Send Claim to Admin'}
+                    {submittingClaim
+                      ? 'Sending...'
+                      : isSignedIn
+                        ? 'Send Claim to Admin'
+                        : 'Sign in & Send Claim'}
                   </button>
                 </form>
               )}
