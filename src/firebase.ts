@@ -1,6 +1,6 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import { doc, getDocFromServer, initializeFirestore } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
 export const ADMIN_USERNAME = 'olivernathaniel18';
@@ -9,7 +9,11 @@ export const BOOTSTRAPPED_ADMIN_EMAIL = 'oliveriinathanieltolentino@gmail.com';
 export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+export const db = initializeFirestore(
+  app,
+  { experimentalAutoDetectLongPolling: true },
+  firebaseConfig.firestoreDatabaseId
+);
 export const auth = getAuth(app);
 
 export enum OperationType {
@@ -98,10 +102,16 @@ export function getFriendlyFirestoreError(err: unknown): string {
       if (parsed.error.includes('Quota exceeded')) {
         return `Firestore daily free quota exceeded. Quota resets tomorrow (project: ${firebaseConfig.projectId}).`;
       }
+      if (parsed.error.includes('the client is offline')) {
+        return 'Cannot reach Firestore because the client is offline. Refresh the page or check your internet connection.';
+      }
       return parsed.error;
     }
   } catch {
     // Not a JSON FirestoreErrorInfo string
+  }
+  if (raw.includes('the client is offline')) {
+    return 'Cannot reach Firestore because the client is offline. Refresh the page or check your internet connection.';
   }
   return raw;
 }

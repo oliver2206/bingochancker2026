@@ -29,6 +29,7 @@ export default function App() {
     sendAdminPasswordReset,
     resendVerificationEmail,
     reloadAdminVerification,
+    retryAdminSession,
     changeAdminPassword,
     logoutAdmin,
     revokeDeviceSession,
@@ -139,10 +140,10 @@ export default function App() {
         primaryActionDisabled={isAdminUnlocked && gameState.calledNumbers.length >= 75}
       />
 
-      {error && (
+      {(error || authState.sessionError) && (
         <div className="mx-auto mt-4 max-w-[1280px] px-4 sm:px-6">
           <div className="rounded-lg border border-[#DC2626]/25 bg-[#FEF2F2] px-4 py-2.5 text-xs font-medium text-[#DC2626]">
-            Firestore notice: {error}
+            Firestore notice: {error || authState.sessionError}
           </div>
         </div>
       )}
@@ -198,6 +199,7 @@ export default function App() {
           onSendPasswordReset={sendAdminPasswordReset}
           onResendVerification={resendVerificationEmail}
           onReloadVerification={reloadAdminVerification}
+          onRetrySession={retryAdminSession}
           onLogout={logoutAdmin}
           onReturnToChecker={() => navigateTo('checker')}
         />

@@ -35,6 +35,7 @@ interface AdminAuthGateProps {
   onSendPasswordReset: (usernameOrEmail: string) => Promise<string>;
   onResendVerification: () => Promise<void>;
   onReloadVerification: () => Promise<boolean>;
+  onRetrySession: () => void;
   onLogout: () => Promise<void>;
   onReturnToChecker: () => void;
 }
@@ -47,6 +48,7 @@ export const AdminAuthGate: React.FC<AdminAuthGateProps> = ({
   onSendPasswordReset,
   onResendVerification,
   onReloadVerification,
+  onRetrySession,
   onLogout,
   onReturnToChecker,
 }) => {
@@ -256,18 +258,29 @@ export const AdminAuthGate: React.FC<AdminAuthGateProps> = ({
     );
   }
 
+  const isAdminSessionBlocked =
+    authState.signedIn &&
+    authState.emailVerified &&
+    authState.isAdmin &&
+    !authState.authenticated;
+
   const isUnauthorizedSignedIn =
-    authState.signedIn && authState.emailVerified && !authState.authenticated;
+    authState.signedIn &&
+    authState.emailVerified &&
+    !authState.isAdmin &&
+    !authState.authenticated;
 
   const heading = needsEmailVerification
     ? 'Verify Admin Email'
-    : isUnauthorizedSignedIn
-      ? 'Admin Access Required'
-      : mode === 'register'
-        ? 'First-Time Admin Setup'
-        : mode === 'reset'
-          ? 'Reset Admin Password'
-          : 'Admin Sign In';
+    : isAdminSessionBlocked
+      ? 'Admin Session Sync'
+      : isUnauthorizedSignedIn
+        ? 'Admin Access Required'
+        : mode === 'register'
+          ? 'First-Time Admin Setup'
+          : mode === 'reset'
+            ? 'Reset Admin Password'
+            : 'Admin Sign In';
 
   return (
     <main className="mx-auto flex max-w-[460px] px-4 py-12 sm:px-6 sm:py-16">
@@ -276,7 +289,7 @@ export const AdminAuthGate: React.FC<AdminAuthGateProps> = ({
           <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-[#141923] text-white">
             {needsEmailVerification ? (
               <MailCheck className="h-5 w-5" />
-            ) : isUnauthorizedSignedIn ? (
+            ) : isAdminSessionBlocked || isUnauthorizedSignedIn ? (
               <ShieldAlert className="h-5 w-5" />
             ) : mode === 'register' ? (
               <UserPlus className="h-5 w-5" />
@@ -409,6 +422,37 @@ export const AdminAuthGate: React.FC<AdminAuthGateProps> = ({
                   Sign Out
                 </button>
               </div>
+            </div>
+          </div>
+        ) : isAdminSessionBlocked ? (
+          <div className="space-y-4">
+            <div className="rounded-lg border border-[#D97706]/35 bg-[#FFFBEB] px-3.5 py-3 text-xs text-[#92400E]">
+              <p className="font-semibold">
+                Signed in as verified admin ({authState.email ?? 'Admin'}), but device session verification did not complete.
+              </p>
+              <p className="mt-1 leading-relaxed">
+                {authState.sessionError ??
+                  'Could not confirm this device session with Firestore. Click Retry Session Unlock below.'}
+              </p>
+            </div>
+
+            <div className="flex flex-col gap-2.5 sm:flex-row">
+              <button
+                type="button"
+                onClick={onRetrySession}
+                className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-[#C81E1E] px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#A81818] cursor-pointer"
+              >
+                <RefreshCw className="h-4 w-4" />
+                Retry Session Unlock
+              </button>
+              <button
+                type="button"
+                onClick={() => void onLogout()}
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#D8D8D2] bg-white px-4 py-2.5 text-xs font-semibold text-[#5C6470] hover:bg-[#F4F4F0] hover:text-[#141923] cursor-pointer"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                Sign Out
+              </button>
             </div>
           </div>
         ) : isUnauthorizedSignedIn ? (

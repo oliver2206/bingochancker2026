@@ -20,6 +20,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  limit,
   onSnapshot,
   query,
   serverTimestamp,
@@ -41,7 +42,6 @@ import {
 import {
   BLUEPRINT_CONSTRAINTS,
   createDefaultCustomPattern,
-  createInitialCards,
   evaluateCard,
   flatToGrid,
   flatToMask,
@@ -68,10 +68,12 @@ export interface AdminAuthState {
   emailVerified: boolean;
   authenticated: boolean;
   isOwner: boolean;
+  isAdmin: boolean;
   uid: string | null;
   email: string | null;
   displayName: string | null;
   sessionNotice: string | null;
+  sessionError: string | null;
 }
 
 export interface DelegatedAdminRecord {
@@ -95,7 +97,6 @@ export interface AdminSessionRecord {
 }
 
 const GAME_DOC_ID = 'main';
-const INITIAL_CARDS = createInitialCards(12);
 
 const FALLBACK_GAME_META = {
   roundNumber: 1,
@@ -149,12 +150,13 @@ export function useBingoGame() {
   const [sessionAuthorized, setSessionAuthorized] = useState(false);
   const [checkingSession, setCheckingSession] = useState(false);
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
+  const [sessionError, setSessionError] = useState<string | null>(null);
   const [activeSessions, setActiveSessions] = useState<AdminSessionRecord[]>([]);
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
 
   const [gameMeta, setGameMeta] = useState(FALLBACK_GAME_META);
   const [gameDocExists, setGameDocExists] = useState<boolean | null>(null);
-  const [cards, setCards] = useState<BingoCardRecord[]>(INITIAL_CARDS);
+  const [cards, setCards] = useState<BingoCardRecord[]>([]);
   const [claims, setClaims] = useState<BingoClaim[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -177,6 +179,7 @@ export function useBingoGame() {
     emailVerified: emailVerifiedState,
     authenticated: isAdmin && sessionAuthorized,
     isOwner,
+    isAdmin,
     uid: authUser?.uid ?? null,
     email: authUser?.email ?? null,
     displayName:
@@ -184,6 +187,7 @@ export function useBingoGame() {
         ? ADMIN_USERNAME
         : authUser?.displayName ?? authUser?.email ?? null,
     sessionNotice,
+    sessionError,
   };
 
   // Track Firebase Auth state & check delegated admin doc if needed
@@ -241,9 +245,29 @@ export function useBingoGame() {
     const mySessionId = `${authUser.uid}_${deviceId}`.slice(0, BLUEPRINT_CONSTRAINTS.UID_MAX);
     setCurrentSessionId(mySessionId);
     setCheckingSession(true);
+    setSessionError(null);
 
     const sessionRef = doc(db, 'adminSessions', mySessionId);
     let writingSession = false;
+
+    const handleSessionSyncFailure = (err: unknown, op: OperationType) => {
+      const friendly = getFriendlyFirestoreError(err);
+      setSessionError(friendly);
+      setError(friendly);
+      setCheckingSession(false);
+      // Do not lock the verified hall owner out as "unauthorized" if device session telemetry fails (e.g. quota/offline).
+      // Server-side Firestore security rules still verify isAdmin() on every admin write.
+      if (isOwner) {
+        setSessionAuthorized(true);
+      } else {
+        setSessionAuthorized(false);
+      }
+      try {
+        handleFirestoreError(err, op, `adminSessions/${mySessionId}`);
+      } catch {
+        // Error info already logged to console by handleFirestoreError
+      }
+    };
 
     const unsubMySession = onSnapshot(
       sessionRef,
@@ -253,7 +277,11 @@ export function useBingoGame() {
         const origin = getCurrentOriginHost();
 
         if (!snap.exists()) {
-          if (localLogoutRef.current || writingSession) return;
+          if (localLogoutRef.current) {
+            setCheckingSession(false);
+            return;
+          }
+          if (writingSession) return;
           writingSession = true;
           justSignedInRef.current = false;
           void setDoc(sessionRef, {
@@ -268,9 +296,7 @@ export function useBingoGame() {
           })
             .catch((err) => {
               writingSession = false;
-              setCheckingSession(false);
-              setError(getFriendlyFirestoreError(err));
-              handleFirestoreError(err, OperationType.CREATE, `adminSessions/${mySessionId}`);
+              handleSessionSyncFailure(err, OperationType.CREATE);
             })
             .finally(() => {
               writingSession = false;
@@ -293,9 +319,7 @@ export function useBingoGame() {
             })
               .catch((err) => {
                 writingSession = false;
-                setCheckingSession(false);
-                setError(getFriendlyFirestoreError(err));
-                handleFirestoreError(err, OperationType.UPDATE, `adminSessions/${mySessionId}`);
+                handleSessionSyncFailure(err, OperationType.UPDATE);
               })
               .finally(() => {
                 writingSession = false;
@@ -333,21 +357,19 @@ export function useBingoGame() {
 
         localLogoutRef.current = false;
         setSessionNotice(null);
+        setSessionError(null);
         setSessionAuthorized(true);
         setCheckingSession(false);
       },
       (err) => {
-        setSessionAuthorized(false);
-        setCheckingSession(false);
-        setError(getFriendlyFirestoreError(err));
-        handleFirestoreError(err, OperationType.GET, `adminSessions/${mySessionId}`);
+        handleSessionSyncFailure(err, OperationType.GET);
       }
     );
 
     return () => {
       unsubMySession();
     };
-  }, [authReady, checkingRole, isAdmin, authUser, emailVerifiedState, authRevision]);
+  }, [authReady, checkingRole, isAdmin, isOwner, authUser, emailVerifiedState, authRevision]);
 
   // Subscribe to all authorized/revoked device sessions for this admin
   useEffect(() => {
@@ -404,9 +426,6 @@ export function useBingoGame() {
           const data = snapshot.data();
           gameDocExistsRef.current = true;
           setGameDocExists(true);
-          if (cardsLoadedRef.current !== null) {
-            setCards(cardsLoadedRef.current);
-          }
           setGameMeta({
             roundNumber: typeof data.roundNumber === 'number' ? data.roundNumber : 1,
             roundTitle:
@@ -425,9 +444,6 @@ export function useBingoGame() {
         } else {
           gameDocExistsRef.current = false;
           setGameDocExists(false);
-          if (cardsLoadedRef.current === null || cardsLoadedRef.current.length === 0) {
-            setCards(INITIAL_CARDS);
-          }
           setGameMeta(FALLBACK_GAME_META);
         }
         setLoading(false);
@@ -455,11 +471,7 @@ export function useBingoGame() {
         });
         loaded.sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
         cardsLoadedRef.current = loaded;
-        if (loaded.length === 0 && gameDocExistsRef.current === false) {
-          setCards(INITIAL_CARDS);
-        } else {
-          setCards(loaded);
-        }
+        setCards(loaded);
       },
       (err) => {
         setError(getFriendlyFirestoreError(err));
@@ -523,7 +535,7 @@ export function useBingoGame() {
     return () => unsubClaims();
   }, [authReady, checkingRole, authUser, emailVerifiedState, isOwner, sessionAuthorized]);
 
-  // Ensure /games/main and initial 12 cards are seeded in Firestore once an admin unlocks
+  // Ensure /games/main exists in Firestore once an admin unlocks (cards start empty at 0)
   const ensureGameSeeded = useCallback(async () => {
     if (seedingRef.current) return;
     seedingRef.current = true;
@@ -540,23 +552,6 @@ export function useBingoGame() {
           freeSpaceEnabled: true,
           updatedAt: serverTimestamp(),
         });
-      }
-
-      const cardsSnap = await getDocs(
-        query(collection(db, 'cards'), where('gameId', '==', GAME_DOC_ID))
-      );
-      if (cardsSnap.empty) {
-        const batch = writeBatch(db);
-        for (const card of INITIAL_CARDS) {
-          batch.set(doc(db, 'cards', card.id), {
-            gameId: GAME_DOC_ID,
-            label: card.label.slice(0, BLUEPRINT_CONSTRAINTS.CARD_LABEL_MAX),
-            gridFlat: gridToFlat(card.grid),
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-        }
-        await batch.commit();
       }
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, `games/${GAME_DOC_ID}`);
@@ -587,6 +582,7 @@ export function useBingoGame() {
       localLogoutRef.current = false;
       justSignedInRef.current = true;
       setSessionNotice(null);
+      setSessionError(null);
       try {
         const cred = await signInWithEmailAndPassword(auth, resolvedEmail, password);
         if (!cred.user.emailVerified) {
@@ -596,6 +592,7 @@ export function useBingoGame() {
             // Avoid failing sign-in if verification email was recently sent (auth/too-many-requests)
           }
         }
+        setAuthRevision((v) => v + 1);
       } catch (err) {
         justSignedInRef.current = false;
         throw err;
@@ -608,9 +605,11 @@ export function useBingoGame() {
     localLogoutRef.current = false;
     justSignedInRef.current = true;
     setSessionNotice(null);
+    setSessionError(null);
     try {
       const provider = new GoogleAuthProvider();
       await signInWithPopup(auth, provider);
+      setAuthRevision((v) => v + 1);
     } catch (err) {
       justSignedInRef.current = false;
       throw err;
@@ -1127,38 +1126,70 @@ export function useBingoGame() {
     }
   }, [claims]);
 
-  const clearCards = useCallback(async (): Promise<void> => {
-    let targetIds: string[] = cards.map((c) => c.id);
-    try {
-      const snap = await getDocs(
-        query(collection(db, 'cards'), where('gameId', '==', GAME_DOC_ID))
-      );
-      if (!snap.empty) {
-        const idSet = new Set<string>(targetIds);
-        for (const d of snap.docs) {
-          idSet.add(d.id);
-        }
-        targetIds = Array.from(idSet);
-      }
-    } catch (err) {
-      handleFirestoreError(err, OperationType.LIST, 'cards');
-    }
+  const clearCards = useCallback(
+    async (onProgress?: (deleted: number, total: number) => void): Promise<void> => {
+      const batchSize = 200;
+      const seenIds = new Set<string>();
+      const initialIds = cards.map((c) => c.id);
+      const totalEstimate = Math.max(initialIds.length, 1);
+      let deletedCount = 0;
 
-    if (targetIds.length === 0) return;
-    const batchSize = 400;
-    try {
-      for (let i = 0; i < targetIds.length; i += batchSize) {
-        const chunk = targetIds.slice(i, i + batchSize);
-        const batch = writeBatch(db);
-        for (const id of chunk) {
-          batch.delete(doc(db, 'cards', id));
+      // 1. Delete all currently loaded cards in safe 200-doc batches
+      try {
+        for (let i = 0; i < initialIds.length; i += batchSize) {
+          const chunk = initialIds.slice(i, i + batchSize);
+          const batch = writeBatch(db);
+          for (const id of chunk) {
+            seenIds.add(id);
+            batch.delete(doc(db, 'cards', id));
+          }
+          await batch.commit();
+          deletedCount += chunk.length;
+          onProgress?.(Math.min(deletedCount, totalEstimate), totalEstimate);
+          if (i + batchSize < initialIds.length) {
+            await new Promise((resolve) => setTimeout(resolve, 25));
+          }
         }
-        await batch.commit();
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, 'cards');
       }
-    } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, 'cards');
-    }
-  }, [cards]);
+
+      // 2. Sweep any remaining Firestore card documents for this game in 200-doc pages
+      while (true) {
+        let remainingSnap;
+        try {
+          remainingSnap = await getDocs(
+            query(collection(db, 'cards'), where('gameId', '==', GAME_DOC_ID), limit(batchSize))
+          );
+        } catch (err) {
+          handleFirestoreError(err, OperationType.LIST, 'cards');
+        }
+
+        const leftoverDocs = remainingSnap.docs.filter((d) => !seenIds.has(d.id));
+        if (remainingSnap.empty || leftoverDocs.length === 0) {
+          break;
+        }
+
+        try {
+          const batch = writeBatch(db);
+          for (const d of leftoverDocs) {
+            seenIds.add(d.id);
+            batch.delete(d.ref);
+          }
+          await batch.commit();
+          deletedCount += leftoverDocs.length;
+          onProgress?.(deletedCount, Math.max(totalEstimate, deletedCount));
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        } catch (err) {
+          handleFirestoreError(err, OperationType.DELETE, 'cards');
+        }
+      }
+
+      cardsLoadedRef.current = [];
+      setCards([]);
+    },
+    [cards]
+  );
 
   const listDelegatedAdmins = useCallback(async (): Promise<DelegatedAdminRecord[]> => {
     if (!isOwner) return [];
@@ -1232,6 +1263,13 @@ export function useBingoGame() {
     [isOwner]
   );
 
+  const retryAdminSession = useCallback(() => {
+    localLogoutRef.current = false;
+    justSignedInRef.current = true;
+    setSessionError(null);
+    setAuthRevision((v) => v + 1);
+  }, []);
+
   return {
     gameState,
     loading,
@@ -1244,6 +1282,7 @@ export function useBingoGame() {
     sendAdminPasswordReset,
     resendVerificationEmail,
     reloadAdminVerification,
+    retryAdminSession,
     changeAdminPassword,
     logoutAdmin,
     revokeDeviceSession,

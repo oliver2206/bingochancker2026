@@ -66,7 +66,7 @@ interface AdminPageProps {
   onDeleteCard: (id: string) => Promise<void>;
   onResolveClaim: (id: string, status: ClaimStatus) => Promise<void>;
   onClearClaims: () => Promise<void>;
-  onClearCards: () => Promise<void>;
+  onClearCards: (onProgress?: (deleted: number, total: number) => void) => Promise<void>;
   onInspectCard: (cardId: string, grid: BingoGrid) => void;
   onLogout: () => Promise<void>;
   onRevokeSession: (sessionId: string) => Promise<void>;
@@ -136,6 +136,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [showCardStudio, setShowCardStudio] = useState(false);
   const [confirmClearCards, setConfirmClearCards] = useState(false);
   const [clearingCards, setClearingCards] = useState(false);
+  const [clearProgress, setClearProgress] = useState<{ deleted: number; total: number } | null>(null);
+  const [cardsError, setCardsError] = useState<string | null>(null);
 
   const activePatternMeta = useMemo(
     () => PATTERN_OPTIONS.find((p) => p.id === gameState.pattern) ?? PATTERN_OPTIONS[0],
@@ -278,15 +280,23 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 
   const handleClearAllCards = async () => {
     setActionError(null);
+    setCardsError(null);
+    setPdfImportFeedback(null);
     setClearingCards(true);
+    setClearProgress({ deleted: 0, total: gameState.cards.length });
     try {
-      await onClearCards();
+      await onClearCards((deleted, total) => {
+        setClearProgress({ deleted, total });
+      });
       setConfirmClearCards(false);
       setPdfImportFeedback('All registered cards were deleted from the hall database.');
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Unable to delete registered cards.');
+      const friendly = getFriendlyFirestoreError(err);
+      setCardsError(friendly);
+      setActionError(friendly);
     } finally {
       setClearingCards(false);
+      setClearProgress(null);
     }
   };
 
@@ -994,12 +1004,19 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       className="inline-flex items-center gap-1.5 rounded-lg bg-[#DC2626] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#B91C1C] disabled:opacity-55 whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
-                      {clearingCards ? 'Deleting All...' : `Confirm Delete (${gameState.cards.length})`}
+                      {clearingCards
+                        ? clearProgress && clearProgress.total > 0
+                          ? `Deleting (${clearProgress.deleted}/${clearProgress.total})...`
+                          : 'Deleting All...'
+                        : `Confirm Delete (${gameState.cards.length})`}
                     </button>
                     <button
                       type="button"
                       disabled={clearingCards}
-                      onClick={() => setConfirmClearCards(false)}
+                      onClick={() => {
+                        setConfirmClearCards(false);
+                        setCardsError(null);
+                      }}
                       className="rounded-lg border border-[#D8D8D2] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#5C6470] hover:text-[#141923] disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       Cancel
@@ -1008,7 +1025,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 ) : (
                   <button
                     type="button"
-                    onClick={() => setConfirmClearCards(true)}
+                    onClick={() => {
+                      setCardsError(null);
+                      setConfirmClearCards(true);
+                    }}
                     disabled={gameState.cards.length === 0 || clearingCards}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-[#DC2626]/35 bg-[#FEF2F2] px-3 py-1.5 text-xs font-semibold text-[#DC2626] hover:bg-[#FEE2E2] disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer"
                   >
@@ -1037,6 +1057,13 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 </button>
               </div>
             </div>
+
+            {cardsError && (
+              <div className="mb-4 flex items-center gap-2 rounded-lg border border-[#DC2626]/30 bg-[#FEF2F2] px-3.5 py-2 text-xs font-medium text-[#DC2626]">
+                <XCircle className="h-4 w-4 shrink-0" />
+                <span>{cardsError}</span>
+              </div>
+            )}
 
             {pdfImportFeedback && (
               <div className="mb-4 flex items-center gap-2 rounded-lg border border-[#15803D]/30 bg-[#ECFDF5] px-3.5 py-2 text-xs font-medium text-[#15803D]">
@@ -1137,48 +1164,58 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#EEEEEA]">
-                  {cardStandings.map(({ card, evalRes }) => (
-                    <tr key={card.id} className="hover:bg-[#FAFAF8]">
-                      <td className="py-2.5 pr-3 font-mono font-bold text-[#141923] whitespace-nowrap">
-                        {card.id}
-                      </td>
-                      <td className="py-2.5 pr-3 text-[#5C6470]">{card.label}</td>
-                      <td className="py-2.5 pr-3 text-right font-mono tabular-nums text-[#141923]">
-                        {evalRes.totalMatchedCount}
-                      </td>
-                      <td className="py-2.5 pr-3 text-right font-mono font-semibold tabular-nums whitespace-nowrap">
-                        {evalRes.isBingo ? (
-                          <span className="text-[#15803D]">BINGO</span>
-                        ) : evalRes.closestRemaining === 1 ? (
-                          <span className="text-[#D97706]">1 away</span>
-                        ) : (
-                          <span className="text-[#5C6470]">
-                            {evalRes.closestRemaining} away
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-2.5 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => onInspectCard(card.id, card.grid)}
-                            aria-label={`Inspect ${card.id}`}
-                            className="rounded border border-[#D8D8D2] bg-white px-2 py-1 text-[11px] font-semibold text-[#141923] hover:bg-[#F1F1ED] cursor-pointer"
-                          >
-                            Check
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void onDeleteCard(card.id)}
-                            aria-label={`Delete ${card.id}`}
-                            className="rounded border border-transparent p-1 text-[#8B929E] hover:text-[#DC2626] cursor-pointer"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
+                  {cardStandings.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="py-8 text-center text-xs text-[#5C6470]">
+                        0 registered cards. Use <span className="font-semibold text-[#141923]">Add Custom Card</span>,{' '}
+                        <span className="font-semibold text-[#141923]">Import PDF</span>, or{' '}
+                        <span className="font-semibold text-[#141923]">Generate 5</span> to register cards.
                       </td>
                     </tr>
-                  ))}
+                  ) : (
+                    cardStandings.map(({ card, evalRes }) => (
+                      <tr key={card.id} className="hover:bg-[#FAFAF8]">
+                        <td className="py-2.5 pr-3 font-mono font-bold text-[#141923] whitespace-nowrap">
+                          {card.id}
+                        </td>
+                        <td className="py-2.5 pr-3 text-[#5C6470]">{card.label}</td>
+                        <td className="py-2.5 pr-3 text-right font-mono tabular-nums text-[#141923]">
+                          {evalRes.totalMatchedCount}
+                        </td>
+                        <td className="py-2.5 pr-3 text-right font-mono font-semibold tabular-nums whitespace-nowrap">
+                          {evalRes.isBingo ? (
+                            <span className="text-[#15803D]">BINGO</span>
+                          ) : evalRes.closestRemaining === 1 ? (
+                            <span className="text-[#D97706]">1 away</span>
+                          ) : (
+                            <span className="text-[#5C6470]">
+                              {evalRes.closestRemaining} away
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2.5 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => onInspectCard(card.id, card.grid)}
+                              aria-label={`Inspect ${card.id}`}
+                              className="rounded border border-[#D8D8D2] bg-white px-2 py-1 text-[11px] font-semibold text-[#141923] hover:bg-[#F1F1ED] cursor-pointer"
+                            >
+                              Check
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void onDeleteCard(card.id)}
+                              aria-label={`Delete ${card.id}`}
+                              className="rounded border border-transparent p-1 text-[#8B929E] hover:text-[#DC2626] cursor-pointer"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>

@@ -489,17 +489,21 @@ export const CheckerPage: React.FC<CheckerPageProps> = ({
       {filteredCards.length === 0 ? (
         <div className="rounded-xl border border-[#E4E4E0] bg-white px-6 py-14 text-center">
           <p className="font-display text-base font-bold text-[#141923]">
-            No cards match this filter
+            {gameState.cards.length === 0
+              ? 'No bingo cards registered yet'
+              : 'No cards match this filter'}
           </p>
           <p className="mt-1 text-xs text-[#5C6470]">
-            {filterTab === 'pinned'
-              ? 'Click the bookmark icon on any card to pin it here.'
-              : gameState.calledNumbers.length === 0
-                ? 'No numbers have been called yet in this round.'
-                : 'Try switching back to All or clearing your search.'}
+            {gameState.cards.length === 0
+              ? 'Registered cards will appear here once an admin adds or imports cards, or use Manual Card Check above.'
+              : filterTab === 'pinned'
+                ? 'Click the bookmark icon on any card to pin it here.'
+                : gameState.calledNumbers.length === 0
+                  ? 'No numbers have been called yet in this round.'
+                  : 'Try switching back to All or clearing your search.'}
           </p>
           <div className="mt-4 flex items-center justify-center gap-2.5">
-            {filterTab !== 'all' && (
+            {filterTab !== 'all' && gameState.cards.length > 0 && (
               <button
                 type="button"
                 onClick={() => setFilterTab('all')}
