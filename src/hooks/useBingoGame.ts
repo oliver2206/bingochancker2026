@@ -1,5 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import {
+  EmailAuthProvider,
+  GoogleAuthProvider,
+  createUserWithEmailAndPassword,
+  onIdTokenChanged,
+  reauthenticateWithCredential,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  updatePassword,
+  type User,
+} from 'firebase/auth';
 import {
   Timestamp,
   collection,
@@ -16,12 +29,13 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import {
+  ADMIN_USERNAME,
   BOOTSTRAPPED_ADMIN_EMAIL,
+  LEGACY_ADMIN_USERNAME,
   OperationType,
   auth,
   db,
   getFriendlyFirestoreError,
-  googleProvider,
   handleFirestoreError,
 } from '../firebase';
 import {
@@ -112,9 +126,23 @@ function sanitizeCardId(rawId: string): string {
   return cleaned || `CARD-${Date.now().toString(36).toUpperCase()}`;
 }
 
+export function resolveLoginIdentifierToEmail(identifier: string): string | null {
+  const trimmed = identifier.trim().toLowerCase();
+  if (!trimmed) return null;
+  if (trimmed === ADMIN_USERNAME || trimmed === LEGACY_ADMIN_USERNAME) {
+    return BOOTSTRAPPED_ADMIN_EMAIL;
+  }
+  if (BLUEPRINT_CONSTRAINTS.EMAIL_PATTERN.test(trimmed)) {
+    return trimmed;
+  }
+  return null;
+}
+
 export function useBingoGame() {
   const [authReady, setAuthReady] = useState(false);
   const [authUser, setAuthUser] = useState<User | null>(null);
+  const [emailVerifiedState, setEmailVerifiedState] = useState(false);
+  const [authRevision, setAuthRevision] = useState(0);
   const [isDelegatedAdmin, setIsDelegatedAdmin] = useState(false);
   const [checkingRole, setCheckingRole] = useState(true);
 
@@ -137,27 +165,32 @@ export function useBingoGame() {
   const localLogoutRef = useRef(false);
 
   const isOwner = Boolean(
-    authUser?.emailVerified &&
-      authUser.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()
+    emailVerifiedState &&
+      authUser?.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()
   );
   const isAdmin = isOwner || isDelegatedAdmin;
 
   const authState: AdminAuthState = {
     loading: !authReady || checkingRole || (isAdmin && checkingSession),
     signedIn: Boolean(authUser),
-    emailVerified: Boolean(authUser?.emailVerified),
+    emailVerified: emailVerifiedState,
     authenticated: isAdmin && sessionAuthorized,
     isOwner,
     uid: authUser?.uid ?? null,
     email: authUser?.email ?? null,
-    displayName: authUser?.displayName ?? null,
+    displayName:
+      authUser?.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()
+        ? ADMIN_USERNAME
+        : authUser?.displayName ?? authUser?.email ?? null,
     sessionNotice,
   };
 
   // Track Firebase Auth state & check delegated admin doc if needed
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (user) => {
+    const unsubscribe = onIdTokenChanged(auth, (user) => {
       setAuthUser(user);
+      setEmailVerifiedState(Boolean(user?.emailVerified));
+      setAuthRevision((v) => v + 1);
       setAuthReady(true);
 
       if (!user || !user.emailVerified) {
@@ -199,7 +232,7 @@ export function useBingoGame() {
 
   // Device session registration & real-time remote sign-out enforcement
   useEffect(() => {
-    if (!authReady || checkingRole || !isAdmin || !authUser || !authUser.emailVerified) {
+    if (!authReady || checkingRole || !isAdmin || !authUser || !emailVerifiedState) {
       return;
     }
 
@@ -313,7 +346,7 @@ export function useBingoGame() {
     return () => {
       unsubMySession();
     };
-  }, [authReady, checkingRole, isAdmin, authUser]);
+  }, [authReady, checkingRole, isAdmin, authUser, emailVerifiedState, authRevision]);
 
   // Subscribe to all authorized/revoked device sessions for this admin
   useEffect(() => {
@@ -436,7 +469,7 @@ export function useBingoGame() {
   useEffect(() => {
     if (!authReady || checkingRole) return;
 
-    if (!authUser || !authUser.emailVerified) {
+    if (!authUser || !emailVerifiedState) {
       setClaims([]);
       return;
     }
@@ -480,7 +513,7 @@ export function useBingoGame() {
     );
 
     return () => unsubClaims();
-  }, [authReady, checkingRole, authUser, isOwner, sessionAuthorized]);
+  }, [authReady, checkingRole, authUser, emailVerifiedState, isOwner, sessionAuthorized]);
 
   // Ensure /games/main and initial 12 cards are seeded in Firestore once an admin unlocks
   const ensureGameSeeded = useCallback(async () => {
@@ -536,17 +569,133 @@ export function useBingoGame() {
     claims,
   };
 
+  const loginWithCredentials = useCallback(
+    async (usernameOrEmail: string, password: string): Promise<void> => {
+      const resolvedEmail = resolveLoginIdentifierToEmail(usernameOrEmail);
+      if (!resolvedEmail) {
+        throw new Error('Invalid admin username or email.');
+      }
+
+      localLogoutRef.current = false;
+      justSignedInRef.current = true;
+      setSessionNotice(null);
+      try {
+        const cred = await signInWithEmailAndPassword(auth, resolvedEmail, password);
+        if (!cred.user.emailVerified) {
+          try {
+            await sendEmailVerification(cred.user);
+          } catch {
+            // Avoid failing sign-in if verification email was recently sent (auth/too-many-requests)
+          }
+        }
+      } catch (err) {
+        justSignedInRef.current = false;
+        throw err;
+      }
+    },
+    []
+  );
+
   const loginWithGoogle = useCallback(async (): Promise<void> => {
     localLogoutRef.current = false;
     justSignedInRef.current = true;
     setSessionNotice(null);
     try {
-      await signInWithPopup(auth, googleProvider);
+      const provider = new GoogleAuthProvider();
+      await signInWithPopup(auth, provider);
     } catch (err) {
       justSignedInRef.current = false;
       throw err;
     }
   }, []);
+
+  const registerAdminCredentials = useCallback(
+    async (usernameOrEmail: string, password: string): Promise<void> => {
+      const resolvedEmail = resolveLoginIdentifierToEmail(usernameOrEmail);
+      if (!resolvedEmail || resolvedEmail.toLowerCase() !== BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()) {
+        throw new Error(`Use admin username "${ADMIN_USERNAME}" to register the owner account.`);
+      }
+
+      localLogoutRef.current = false;
+      justSignedInRef.current = true;
+      setSessionNotice(null);
+      try {
+        const cred = await createUserWithEmailAndPassword(auth, resolvedEmail, password);
+        if (!cred.user.emailVerified) {
+          await sendEmailVerification(cred.user);
+        }
+      } catch (err) {
+        justSignedInRef.current = false;
+        throw err;
+      }
+    },
+    []
+  );
+
+  const sendAdminPasswordReset = useCallback(async (usernameOrEmail: string): Promise<string> => {
+    const resolvedEmail = resolveLoginIdentifierToEmail(usernameOrEmail);
+    if (!resolvedEmail) {
+      throw new Error(`Enter admin username "${ADMIN_USERNAME}" or your admin email.`);
+    }
+    await sendPasswordResetEmail(auth, resolvedEmail);
+    return `Password reset email sent to ${resolvedEmail}.`;
+  }, []);
+
+  const resendVerificationEmail = useCallback(async (): Promise<void> => {
+    if (!auth.currentUser) {
+      throw new Error('No signed-in account found.');
+    }
+    await sendEmailVerification(auth.currentUser);
+  }, []);
+
+  const reloadAdminVerification = useCallback(async (): Promise<boolean> => {
+    const current = auth.currentUser;
+    if (!current) return false;
+    await current.reload();
+    if (!current.emailVerified) {
+      return false;
+    }
+
+    // Force-refresh ID token so Firestore rules immediately see email_verified == true
+    await current.getIdToken(true);
+    setAuthUser(current);
+    setEmailVerifiedState(true);
+    setAuthRevision((v) => v + 1);
+
+    if (current.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()) {
+      setIsDelegatedAdmin(false);
+      setCheckingRole(false);
+      setCheckingSession(true);
+    } else {
+      setCheckingRole(true);
+      try {
+        const snap = await getDoc(doc(db, 'admins', current.uid));
+        const allowed = snap.exists();
+        setIsDelegatedAdmin(allowed);
+        if (allowed) {
+          setCheckingSession(true);
+        }
+      } catch {
+        setIsDelegatedAdmin(false);
+      } finally {
+        setCheckingRole(false);
+      }
+    }
+    return true;
+  }, []);
+
+  const changeAdminPassword = useCallback(
+    async (currentPassword: string, newPassword: string): Promise<void> => {
+      const currentUser = auth.currentUser;
+      if (!currentUser || !currentUser.email) {
+        throw new Error('You must be signed in to change your password.');
+      }
+      const credential = EmailAuthProvider.credential(currentUser.email, currentPassword);
+      await reauthenticateWithCredential(currentUser, credential);
+      await updatePassword(currentUser, newPassword);
+    },
+    []
+  );
 
   const logoutAdmin = useCallback(async (): Promise<void> => {
     localLogoutRef.current = true;
@@ -834,13 +983,9 @@ export function useBingoGame() {
       playerName: string;
       grid: BingoGrid;
     }): Promise<BingoClaim> => {
-      let currentUser = auth.currentUser;
-      if (!currentUser) {
-        const cred = await signInWithPopup(auth, googleProvider);
-        currentUser = cred.user;
-      }
-      if (!currentUser.emailVerified) {
-        throw new Error('A verified Google account is required to submit claims.');
+      const currentUser = auth.currentUser;
+      if (!currentUser || !currentUser.emailVerified) {
+        throw new Error('Sign in with a verified account (Admin Login) to submit claims to the hall queue.');
       }
 
       const evalResult = evaluateCard(
@@ -924,6 +1069,19 @@ export function useBingoGame() {
     }
   }, [claims]);
 
+  const clearCards = useCallback(async (): Promise<void> => {
+    if (cards.length === 0) return;
+    const batch = writeBatch(db);
+    for (const c of cards) {
+      batch.delete(doc(db, 'cards', c.id));
+    }
+    try {
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, 'cards');
+    }
+  }, [cards]);
+
   const listDelegatedAdmins = useCallback(async (): Promise<DelegatedAdminRecord[]> => {
     if (!isOwner) return [];
     try {
@@ -962,7 +1120,7 @@ export function useBingoGame() {
         !BLUEPRINT_CONSTRAINTS.EMAIL_PATTERN.test(email) ||
         email.length > BLUEPRINT_CONSTRAINTS.EMAIL_MAX
       ) {
-        throw new Error('Enter a valid Google account email.');
+        throw new Error('Enter a valid email address.');
       }
 
       const path = `admins/${uid}`;
@@ -1002,7 +1160,13 @@ export function useBingoGame() {
     error,
     authState,
     activeSessions,
+    loginWithCredentials,
     loginWithGoogle,
+    registerAdminCredentials,
+    sendAdminPasswordReset,
+    resendVerificationEmail,
+    reloadAdminVerification,
+    changeAdminPassword,
     logoutAdmin,
     revokeDeviceSession,
     authorizeDeviceSession,
@@ -1019,6 +1183,7 @@ export function useBingoGame() {
     submitClaim,
     resolveClaim,
     clearClaims,
+    clearCards,
     listDelegatedAdmins,
     addDelegatedAdmin,
     removeDelegatedAdmin,

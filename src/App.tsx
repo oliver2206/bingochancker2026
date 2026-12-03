@@ -23,7 +23,13 @@ export default function App() {
     error,
     authState,
     activeSessions,
+    loginWithCredentials,
     loginWithGoogle,
+    registerAdminCredentials,
+    sendAdminPasswordReset,
+    resendVerificationEmail,
+    reloadAdminVerification,
+    changeAdminPassword,
     logoutAdmin,
     revokeDeviceSession,
     authorizeDeviceSession,
@@ -40,6 +46,7 @@ export default function App() {
     submitClaim,
     resolveClaim,
     clearClaims,
+    clearCards,
     listDelegatedAdmins,
     addDelegatedAdmin,
     removeDelegatedAdmin,
@@ -144,7 +151,7 @@ export default function App() {
           gameState={gameState}
           activeCardId={activeCardId}
           activeGrid={activeGrid}
-          isSignedIn={authState.signedIn}
+          isSignedIn={authState.signedIn && authState.emailVerified}
           onSelectCard={handleSelectCard}
           onUpdateGrid={setActiveGrid}
           onSubmitClaim={submitClaim}
@@ -167,6 +174,7 @@ export default function App() {
           onDeleteCard={deleteCard}
           onResolveClaim={resolveClaim}
           onClearClaims={clearClaims}
+          onClearCards={clearCards}
           onInspectCard={handleInspectFromAdmin}
           onLogout={logoutAdmin}
           onRevokeSession={revokeDeviceSession}
@@ -176,11 +184,18 @@ export default function App() {
           onListDelegatedAdmins={listDelegatedAdmins}
           onAddDelegatedAdmin={addDelegatedAdmin}
           onRemoveDelegatedAdmin={removeDelegatedAdmin}
+          onChangePassword={changeAdminPassword}
+          onSendPasswordReset={sendAdminPasswordReset}
         />
       ) : (
         <AdminAuthGate
           authState={authState}
+          onLoginWithCredentials={loginWithCredentials}
           onLoginWithGoogle={loginWithGoogle}
+          onRegisterCredentials={registerAdminCredentials}
+          onSendPasswordReset={sendAdminPasswordReset}
+          onResendVerification={resendVerificationEmail}
+          onReloadVerification={reloadAdminVerification}
           onLogout={logoutAdmin}
           onReturnToChecker={() => navigateTo('checker')}
         />

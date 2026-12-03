@@ -56,7 +56,11 @@ service cloud.firestore {
         'BLACKOUT',
         'CUSTOM',
         'ROW_ONLY',
-        'COLUMN_ONLY'
+        'COLUMN_ONLY',
+        'DIAMOND',
+        'LETTER_H',
+        'LETTER_Z',
+        'POSTAGE_STAMP'
       ];
     }
 

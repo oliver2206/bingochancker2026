@@ -1,15 +1,16 @@
 import { initializeApp } from 'firebase/app';
-import { GoogleAuthProvider, getAuth } from 'firebase/auth';
+import { getAuth } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
+export const ADMIN_USERNAME = 'olivernathaniel18';
+export const LEGACY_ADMIN_USERNAME = 'oliveriinathaniel18';
 export const BOOTSTRAPPED_ADMIN_EMAIL = 'oliveriinathanieltolentino@gmail.com';
+export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
-export const googleProvider = new GoogleAuthProvider();
-googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export enum OperationType {
   CREATE = 'create',
@@ -66,21 +67,33 @@ export function handleFirestoreError(
 
 export function getFriendlyFirestoreError(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err);
-  if (raw.includes('auth/unauthorized-domain')) {
-    const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
-    return `Domain "${host}" is not authorized in Firebase Authentication yet. Add it under Authentication → Settings → Authorized domains for project "${firebaseConfig.projectId}".`;
+  if (raw.includes('auth/operation-not-allowed')) {
+    return `Email/Password sign-in is not enabled yet in Firebase Console for project "${firebaseConfig.projectId}". Enable Email/Password under Authentication → Sign-in method.`;
   }
-  if (raw.includes('auth/popup-blocked')) {
-    return 'Sign-in popup was blocked by your browser. Allow popups for this page and try again.';
+  if (
+    raw.includes('auth/invalid-credential') ||
+    raw.includes('auth/wrong-password') ||
+    raw.includes('auth/user-not-found')
+  ) {
+    return 'Invalid admin username or password.';
   }
-  if (raw.includes('auth/popup-closed-by-user') || raw.includes('auth/cancelled-popup-request')) {
-    return 'Google sign-in popup was closed before completing.';
+  if (raw.includes('auth/email-already-in-use')) {
+    return 'This admin email already has a Firebase account. Sign in with your password or use Reset Password.';
+  }
+  if (raw.includes('auth/weak-password')) {
+    return 'Password must be at least 6 characters.';
+  }
+  if (raw.includes('auth/too-many-requests')) {
+    return 'Too many sign-in attempts. Please wait a few minutes and try again.';
+  }
+  if (raw.includes('auth/requires-recent-login')) {
+    return 'Please sign out and sign back in before changing your password.';
   }
   try {
     const parsed = JSON.parse(raw) as Partial<FirestoreErrorInfo>;
     if (typeof parsed.error === 'string') {
       if (parsed.error.includes('Missing or insufficient permissions')) {
-        return 'Permission denied by Firestore security rules. Please ensure you are signed in with an authorized admin Google account.';
+        return 'Permission denied by Firestore security rules. Ensure your admin email is verified and authorized.';
       }
       if (parsed.error.includes('Quota exceeded')) {
         return `Firestore daily free quota exceeded. Quota resets tomorrow (project: ${firebaseConfig.projectId}).`;
@@ -92,8 +105,6 @@ export function getFriendlyFirestoreError(err: unknown): string {
   }
   return raw;
 }
-
-export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
 
 export async function testConnection(): Promise<boolean> {
   try {

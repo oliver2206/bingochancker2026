@@ -61,6 +61,7 @@ interface AdminPageProps {
   onDeleteCard: (id: string) => Promise<void>;
   onResolveClaim: (id: string, status: ClaimStatus) => Promise<void>;
   onClearClaims: () => Promise<void>;
+  onClearCards: () => Promise<void>;
   onInspectCard: (cardId: string, grid: BingoGrid) => void;
   onLogout: () => Promise<void>;
   onRevokeSession: (sessionId: string) => Promise<void>;
@@ -74,6 +75,8 @@ interface AdminPageProps {
     displayName: string;
   }) => Promise<void>;
   onRemoveDelegatedAdmin: (uid: string) => Promise<void>;
+  onChangePassword: (currentPassword: string, newPassword: string) => Promise<void>;
+  onSendPasswordReset: (usernameOrEmail: string) => Promise<string>;
 }
 
 export const AdminPage: React.FC<AdminPageProps> = ({
@@ -92,6 +95,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   onDeleteCard,
   onResolveClaim,
   onClearClaims,
+  onClearCards,
   onInspectCard,
   onLogout,
   onRevokeSession,
@@ -101,6 +105,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   onListDelegatedAdmins,
   onAddDelegatedAdmin,
   onRemoveDelegatedAdmin,
+  onChangePassword,
+  onSendPasswordReset,
 }) => {
   const [confirmReset, setConfirmReset] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
@@ -735,6 +741,15 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               <div className="flex items-center gap-2">
                 <button
                   type="button"
+                  onClick={() => void onClearCards()}
+                  disabled={gameState.cards.length === 0}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#DC2626]/35 bg-[#FEF2F2] px-3 py-1.5 text-xs font-semibold text-[#DC2626] hover:bg-[#FEE2E2] disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Delete All
+                </button>
+                <button
+                  type="button"
                   onClick={() => void onGenerateCards(5)}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-[#D8D8D2] bg-white px-3 py-1.5 text-xs font-semibold text-[#141923] hover:bg-[#F1F1ED] whitespace-nowrap shrink-0 cursor-pointer"
                 >
@@ -911,6 +926,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         onListDelegatedAdmins={onListDelegatedAdmins}
         onAddDelegatedAdmin={onAddDelegatedAdmin}
         onRemoveDelegatedAdmin={onRemoveDelegatedAdmin}
+        onChangePassword={onChangePassword}
+        onSendPasswordReset={onSendPasswordReset}
       />
     </main>
   );

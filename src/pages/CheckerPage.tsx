@@ -828,7 +828,7 @@ export const CheckerPage: React.FC<CheckerPageProps> = ({
                       ? 'Sending...'
                       : isSignedIn
                         ? 'Send Claim to Admin'
-                        : 'Sign in & Send Claim'}
+                        : 'Admin Sign-In Required'}
                   </button>
                 </form>
               )}

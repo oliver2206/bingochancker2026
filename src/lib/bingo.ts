@@ -13,7 +13,11 @@ export type PatternType =
   | 'BLACKOUT'
   | 'CUSTOM'
   | 'ROW_ONLY'
-  | 'COLUMN_ONLY';
+  | 'COLUMN_ONLY'
+  | 'DIAMOND'
+  | 'LETTER_H'
+  | 'LETTER_Z'
+  | 'POSTAGE_STAMP';
 
 export type ClaimStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
 
@@ -121,6 +125,26 @@ export const PATTERN_OPTIONS: {
     id: 'CUSTOM',
     label: 'Custom Grid',
     description: 'Admin-defined square mask on the 5x5 pattern grid.',
+  },
+  {
+    id: 'DIAMOND',
+    label: 'Diamond',
+    description: 'Diamond shape connecting card edges around the center.',
+  },
+  {
+    id: 'LETTER_H',
+    label: 'Letter H',
+    description: 'Left and right columns connected by the middle row.',
+  },
+  {
+    id: 'LETTER_Z',
+    label: 'Letter Z',
+    description: 'Top row, bottom row, and counter diagonal.',
+  },
+  {
+    id: 'POSTAGE_STAMP',
+    label: 'Postage Stamp',
+    description: '2x2 block in the top-right corner.',
   },
 ];
 
@@ -350,6 +374,50 @@ export function getWinningTargets(
       const hasAny = customPatternMask.some((row) => row.some(Boolean));
       const mask = hasAny ? customPatternMask : createDefaultCustomPattern();
       targets.push({ name: 'Custom Grid', mask });
+      break;
+    }
+    case 'DIAMOND': {
+      const mask = createEmptyBooleanGrid(false);
+      mask[0][2] = true;
+      mask[1][1] = true;
+      mask[1][3] = true;
+      mask[2][0] = true;
+      mask[2][4] = true;
+      mask[3][1] = true;
+      mask[3][3] = true;
+      mask[4][2] = true;
+      targets.push({ name: 'Diamond', mask });
+      break;
+    }
+    case 'LETTER_H': {
+      const mask = createEmptyBooleanGrid(false);
+      for (let i = 0; i < 5; i++) {
+        mask[i][0] = true;
+        mask[i][4] = true;
+        mask[2][i] = true;
+      }
+      targets.push({ name: 'Letter H', mask });
+      break;
+    }
+    case 'LETTER_Z': {
+      const mask = createEmptyBooleanGrid(false);
+      for (let c = 0; c < 5; c++) {
+        mask[0][c] = true;
+        mask[4][c] = true;
+      }
+      for (let i = 0; i < 5; i++) {
+        mask[i][4 - i] = true;
+      }
+      targets.push({ name: 'Letter Z', mask });
+      break;
+    }
+    case 'POSTAGE_STAMP': {
+      const mask = createEmptyBooleanGrid(false);
+      mask[0][3] = true;
+      mask[0][4] = true;
+      mask[1][3] = true;
+      mask[1][4] = true;
+      targets.push({ name: 'Postage Stamp', mask });
       break;
     }
   }
