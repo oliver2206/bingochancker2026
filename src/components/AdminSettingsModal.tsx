@@ -43,8 +43,6 @@ interface AdminSettingsModalProps {
     displayName: string;
   }) => Promise<void>;
   onRemoveDelegatedAdmin: (uid: string) => Promise<void>;
-  onChangePassword: (currentPassword: string, newPassword: string) => Promise<void>;
-  onSendPasswordReset: (usernameOrEmail: string) => Promise<string>;
 }
 
 function formatSessionTime(iso: string): string {
@@ -78,8 +76,6 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
   onListDelegatedAdmins,
   onAddDelegatedAdmin,
   onRemoveDelegatedAdmin,
-  onChangePassword,
-  onSendPasswordReset,
 }) => {
   const [activeTab, setActiveTab] = useState<AdminSettingsTab>(initialTab);
 
@@ -103,14 +99,6 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
   const [adminError, setAdminError] = useState<string | null>(null);
   const [adminFeedback, setAdminFeedback] = useState<string | null>(null);
 
-  const [currentPasswordDraft, setCurrentPasswordDraft] = useState('');
-  const [newPasswordDraft, setNewPasswordDraft] = useState('');
-  const [confirmPasswordDraft, setConfirmPasswordDraft] = useState('');
-  const [changingPassword, setChangingPassword] = useState(false);
-  const [sendingReset, setSendingReset] = useState(false);
-  const [passwordError, setPasswordError] = useState<string | null>(null);
-  const [passwordFeedback, setPasswordFeedback] = useState<string | null>(null);
-
   useEffect(() => {
     if (!open) return;
     setActiveTab(initialTab);
@@ -122,11 +110,6 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
     setSessionFeedback(null);
     setAdminError(null);
     setAdminFeedback(null);
-    setCurrentPasswordDraft('');
-    setNewPasswordDraft('');
-    setConfirmPasswordDraft('');
-    setPasswordError(null);
-    setPasswordFeedback(null);
 
     if (authState.isOwner) {
       setLoadingAdmins(true);
@@ -271,56 +254,6 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
     }
   };
 
-  const handleChangePassword = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setPasswordError(null);
-    setPasswordFeedback(null);
-    if (!currentPasswordDraft) {
-      setPasswordError('Enter your current password.');
-      return;
-    }
-    if (newPasswordDraft.length < 6) {
-      setPasswordError('New password must be at least 6 characters.');
-      return;
-    }
-    if (newPasswordDraft !== confirmPasswordDraft) {
-      setPasswordError('New passwords do not match.');
-      return;
-    }
-
-    setChangingPassword(true);
-    try {
-      await onChangePassword(currentPasswordDraft, newPasswordDraft);
-      setCurrentPasswordDraft('');
-      setNewPasswordDraft('');
-      setConfirmPasswordDraft('');
-      setPasswordFeedback('Admin password updated.');
-    } catch (err: unknown) {
-      setPasswordError(getFriendlyFirestoreError(err));
-    } finally {
-      setChangingPassword(false);
-    }
-  };
-
-  const handleSendResetEmail = async () => {
-    setPasswordError(null);
-    setPasswordFeedback(null);
-    const identifier = authState.email || authState.displayName || '';
-    if (!identifier) {
-      setPasswordError('No admin email found for this account.');
-      return;
-    }
-    setSendingReset(true);
-    try {
-      const msg = await onSendPasswordReset(identifier);
-      setPasswordFeedback(msg);
-    } catch (err: unknown) {
-      setPasswordError(getFriendlyFirestoreError(err));
-    } finally {
-      setSendingReset(false);
-    }
-  };
-
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
@@ -349,7 +282,7 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
           </button>
         </div>
 
-        {/* Signed-in admin account summary */}
+        {/* Signed-in Google account summary */}
         <div className="mt-4 rounded-lg border border-[#E4E4E0] bg-[#FAFAF8] px-4 py-3">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
@@ -550,165 +483,75 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
           )}
 
           {activeTab === 'preferences' && (
-            <div className="space-y-6">
-              <form onSubmit={handleSavePrefs} className="space-y-4">
-                <h3 className="font-display text-sm font-bold text-[#141923]">
-                  Hall Session Preferences
-                </h3>
+            <form onSubmit={handleSavePrefs} className="space-y-4">
+              <h3 className="font-display text-sm font-bold text-[#141923]">
+                Hall Session Preferences
+              </h3>
 
-                {prefsError && (
-                  <div className="flex items-center gap-2 rounded-lg border border-[#DC2626]/30 bg-[#FEF2F2] px-3 py-2 text-xs font-medium text-[#DC2626]">
-                    <XCircle className="h-4 w-4 shrink-0" />
-                    <span>{prefsError}</span>
-                  </div>
-                )}
-
-                {prefsFeedback && (
-                  <div className="flex items-center gap-2 rounded-lg border border-[#15803D]/30 bg-[#ECFDF5] px-3 py-2 text-xs font-medium text-[#15803D]">
-                    <CheckCircle2 className="h-4 w-4 shrink-0" />
-                    <span>{prefsFeedback}</span>
-                  </div>
-                )}
-
-                <div>
-                  <label
-                    htmlFor="settings-round-title"
-                    className="mb-1.5 block text-xs font-semibold text-[#141923]"
-                  >
-                    Session Title
-                  </label>
-                  <input
-                    id="settings-round-title"
-                    type="text"
-                    maxLength={BLUEPRINT_CONSTRAINTS.ROUND_TITLE_MAX}
-                    value={roundTitleDraft}
-                    onChange={(e) => {
-                      setRoundTitleDraft(e.target.value);
-                      setPrefsError(null);
-                      setPrefsFeedback(null);
-                    }}
-                    className="w-full rounded-lg border border-[#D8D8D2] bg-[#FAFAF8] px-3 py-2 text-xs font-medium text-[#141923] focus:border-[#141923] focus:bg-white focus:outline-none"
-                  />
+              {prefsError && (
+                <div className="flex items-center gap-2 rounded-lg border border-[#DC2626]/30 bg-[#FEF2F2] px-3 py-2 text-xs font-medium text-[#DC2626]">
+                  <XCircle className="h-4 w-4 shrink-0" />
+                  <span>{prefsError}</span>
                 </div>
+              )}
 
-                <label className="flex items-center justify-between gap-3 rounded-lg border border-[#E4E4E0] bg-[#FAFAF8] px-3.5 py-2.5 cursor-pointer">
-                  <div>
-                    <p className="text-xs font-semibold text-[#141923]">Center FREE Space</p>
-                    <p className="text-[11px] text-[#5C6470]">
-                      Automatically mark the center star square on all 5×5 cards.
-                    </p>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={freeSpaceDraft}
-                    onChange={(e) => {
-                      setFreeSpaceDraft(e.target.checked);
-                      setPrefsError(null);
-                      setPrefsFeedback(null);
-                    }}
-                    className="h-4 w-4 accent-[#115E35]"
-                  />
+              {prefsFeedback && (
+                <div className="flex items-center gap-2 rounded-lg border border-[#15803D]/30 bg-[#ECFDF5] px-3 py-2 text-xs font-medium text-[#15803D]">
+                  <CheckCircle2 className="h-4 w-4 shrink-0" />
+                  <span>{prefsFeedback}</span>
+                </div>
+              )}
+
+              <div>
+                <label
+                  htmlFor="settings-round-title"
+                  className="mb-1.5 block text-xs font-semibold text-[#141923]"
+                >
+                  Session Title
                 </label>
-
-                <div className="flex justify-end">
-                  <button
-                    type="submit"
-                    disabled={savingGamePrefs}
-                    className="rounded-lg bg-[#141923] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#242B38] disabled:opacity-50 cursor-pointer"
-                  >
-                    {savingGamePrefs ? 'Saving...' : 'Save Preferences'}
-                  </button>
-                </div>
-              </form>
-
-              <div className="border-t border-[#EEEEEA] pt-5">
-                <form onSubmit={handleChangePassword} className="space-y-3.5">
-                  <div>
-                    <h3 className="font-display text-sm font-bold text-[#141923]">
-                      Admin Password & Recovery
-                    </h3>
-                    <p className="mt-0.5 text-xs text-[#5C6470]">
-                      Update the password for {authState.displayName || authState.email} or send a
-                      recovery link to {authState.email}.
-                    </p>
-                  </div>
-
-                  {passwordError && (
-                    <div className="flex items-center gap-2 rounded-lg border border-[#DC2626]/30 bg-[#FEF2F2] px-3 py-2 text-xs font-medium text-[#DC2626]">
-                      <XCircle className="h-4 w-4 shrink-0" />
-                      <span>{passwordError}</span>
-                    </div>
-                  )}
-
-                  {passwordFeedback && (
-                    <div className="flex items-center gap-2 rounded-lg border border-[#15803D]/30 bg-[#ECFDF5] px-3 py-2 text-xs font-medium text-[#15803D]">
-                      <CheckCircle2 className="h-4 w-4 shrink-0" />
-                      <span>{passwordFeedback}</span>
-                    </div>
-                  )}
-
-                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                    <input
-                      type="password"
-                      autoComplete="current-password"
-                      value={currentPasswordDraft}
-                      onChange={(e) => {
-                        setCurrentPasswordDraft(e.target.value);
-                        setPasswordError(null);
-                        setPasswordFeedback(null);
-                      }}
-                      placeholder="Current password"
-                      aria-label="Current password"
-                      className="rounded-lg border border-[#D8D8D2] bg-[#FAFAF8] px-3 py-2 text-xs text-[#141923] focus:border-[#141923] focus:bg-white focus:outline-none"
-                    />
-                    <input
-                      type="password"
-                      autoComplete="new-password"
-                      value={newPasswordDraft}
-                      onChange={(e) => {
-                        setNewPasswordDraft(e.target.value);
-                        setPasswordError(null);
-                        setPasswordFeedback(null);
-                      }}
-                      placeholder="New password"
-                      aria-label="New password"
-                      className="rounded-lg border border-[#D8D8D2] bg-[#FAFAF8] px-3 py-2 text-xs text-[#141923] focus:border-[#141923] focus:bg-white focus:outline-none"
-                    />
-                    <input
-                      type="password"
-                      autoComplete="new-password"
-                      value={confirmPasswordDraft}
-                      onChange={(e) => {
-                        setConfirmPasswordDraft(e.target.value);
-                        setPasswordError(null);
-                        setPasswordFeedback(null);
-                      }}
-                      placeholder="Confirm new"
-                      aria-label="Confirm new password"
-                      className="rounded-lg border border-[#D8D8D2] bg-[#FAFAF8] px-3 py-2 text-xs text-[#141923] focus:border-[#141923] focus:bg-white focus:outline-none"
-                    />
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-2.5">
-                    <button
-                      type="button"
-                      disabled={sendingReset}
-                      onClick={() => void handleSendResetEmail()}
-                      className="text-xs font-semibold text-[#C81E1E] hover:underline underline-offset-4 disabled:opacity-50 cursor-pointer"
-                    >
-                      {sendingReset ? 'Sending reset link...' : 'Send Password Reset Email'}
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={changingPassword}
-                      className="rounded-lg bg-[#C81E1E] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#A81818] disabled:opacity-50 cursor-pointer"
-                    >
-                      {changingPassword ? 'Updating...' : 'Change Password'}
-                    </button>
-                  </div>
-                </form>
+                <input
+                  id="settings-round-title"
+                  type="text"
+                  maxLength={BLUEPRINT_CONSTRAINTS.ROUND_TITLE_MAX}
+                  value={roundTitleDraft}
+                  onChange={(e) => {
+                    setRoundTitleDraft(e.target.value);
+                    setPrefsError(null);
+                    setPrefsFeedback(null);
+                  }}
+                  className="w-full rounded-lg border border-[#D8D8D2] bg-[#FAFAF8] px-3 py-2 text-xs font-medium text-[#141923] focus:border-[#141923] focus:bg-white focus:outline-none"
+                />
               </div>
-            </div>
+
+              <label className="flex items-center justify-between gap-3 rounded-lg border border-[#E4E4E0] bg-[#FAFAF8] px-3.5 py-2.5 cursor-pointer">
+                <div>
+                  <p className="text-xs font-semibold text-[#141923]">Center FREE Space</p>
+                  <p className="text-[11px] text-[#5C6470]">
+                    Automatically mark the center star square on all 5×5 cards.
+                  </p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={freeSpaceDraft}
+                  onChange={(e) => {
+                    setFreeSpaceDraft(e.target.checked);
+                    setPrefsError(null);
+                    setPrefsFeedback(null);
+                  }}
+                  className="h-4 w-4 accent-[#115E35]"
+                />
+              </label>
+
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={savingGamePrefs}
+                  className="rounded-lg bg-[#141923] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#242B38] disabled:opacity-50 cursor-pointer"
+                >
+                  {savingGamePrefs ? 'Saving...' : 'Save Preferences'}
+                </button>
+              </div>
+            </form>
           )}
 
           {activeTab === 'coadmins' && authState.isOwner && (
@@ -719,7 +562,7 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
                   Co-Admin Access Control
                 </h3>
                 <p className="mt-0.5 text-xs text-[#5C6470]">
-                  Authorize additional staff accounts by their Firebase UID to call numbers and
+                  Authorize additional staff Google accounts by their Firebase UID to call numbers and
                   manage cards.
                 </p>
               </div>
@@ -751,7 +594,7 @@ export const AdminSettingsModal: React.FC<AdminSettingsModalProps> = ({
                   type="email"
                   value={newEmail}
                   onChange={(e) => setNewEmail(e.target.value)}
-                  placeholder="Staff email"
+                  placeholder="Google email"
                   aria-label="Co-admin email"
                   className="rounded-lg border border-[#D8D8D2] bg-[#FAFAF8] px-3 py-2 text-xs text-[#141923] focus:border-[#141923] focus:bg-white focus:outline-none"
                 />

@@ -23,12 +23,7 @@ export default function App() {
     error,
     authState,
     activeSessions,
-    loginWithCredentials,
-    registerAdminCredentials,
-    sendAdminPasswordReset,
-    resendVerificationEmail,
-    reloadAdminVerification,
-    changeAdminPassword,
+    loginWithGoogle,
     logoutAdmin,
     revokeDeviceSession,
     authorizeDeviceSession,
@@ -149,7 +144,7 @@ export default function App() {
           gameState={gameState}
           activeCardId={activeCardId}
           activeGrid={activeGrid}
-          isSignedIn={authState.signedIn && authState.emailVerified}
+          isSignedIn={authState.signedIn}
           onSelectCard={handleSelectCard}
           onUpdateGrid={setActiveGrid}
           onSubmitClaim={submitClaim}
@@ -181,17 +176,11 @@ export default function App() {
           onListDelegatedAdmins={listDelegatedAdmins}
           onAddDelegatedAdmin={addDelegatedAdmin}
           onRemoveDelegatedAdmin={removeDelegatedAdmin}
-          onChangePassword={changeAdminPassword}
-          onSendPasswordReset={sendAdminPasswordReset}
         />
       ) : (
         <AdminAuthGate
           authState={authState}
-          onLoginWithCredentials={loginWithCredentials}
-          onRegisterCredentials={registerAdminCredentials}
-          onSendPasswordReset={sendAdminPasswordReset}
-          onResendVerification={resendVerificationEmail}
-          onReloadVerification={reloadAdminVerification}
+          onLoginWithGoogle={loginWithGoogle}
           onLogout={logoutAdmin}
           onReturnToChecker={() => navigateTo('checker')}
         />
