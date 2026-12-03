@@ -22,7 +22,9 @@ import {
   BINGO_LETTERS,
   COLUMN_RANGES,
   PATTERN_OPTIONS,
+  compileEvalContext,
   evaluateCard,
+  evaluateCardFast,
   formatBall,
   generateRandomCardGrid,
   getPatternPreviewMask,
@@ -64,6 +66,8 @@ export const CheckerPage: React.FC<CheckerPageProps> = ({
   const [filterTab, setFilterTab] = useState<CardFilterTab>('all');
   const [densityMode, setDensityMode] = useState<CardDensityMode>('compact');
   const [searchQuery, setSearchQuery] = useState('');
+  const deferredSearch = React.useDeferredValue(searchQuery);
+  const [currentPage, setCurrentPage] = useState(1);
   const [pinnedIds, setPinnedIds] = useState<Set<string>>(() => new Set());
 
   // Inspector / Manual Checker Modal State
@@ -103,51 +107,51 @@ export const CheckerPage: React.FC<CheckerPageProps> = ({
     [gameState.pattern, gameState.customPatternMask]
   );
 
+  const evalContext = useMemo(
+    () =>
+      compileEvalContext(
+        gameState.calledNumbers,
+        gameState.pattern,
+        gameState.customPatternMask,
+        gameState.freeSpaceEnabled
+      ),
+    [
+      gameState.calledNumbers,
+      gameState.pattern,
+      gameState.customPatternMask,
+      gameState.freeSpaceEnabled,
+    ]
+  );
+
   const evaluatedCards = useMemo(() => {
-    return gameState.cards
-      .map((card, index) => {
-        const evaluation = evaluateCard(
-          card.grid,
-          gameState.calledNumbers,
-          gameState.pattern,
-          gameState.customPatternMask,
-          gameState.freeSpaceEnabled
-        );
-        return {
-          card,
-          displayIndex: index + 1,
-          evaluation,
-          isPinned: pinnedIds.has(card.id),
-        };
-      })
-      .sort((a, b) => {
-        if (a.evaluation.isBingo !== b.evaluation.isBingo) {
-          return a.evaluation.isBingo ? -1 : 1;
-        }
-        if (a.evaluation.closestRemaining !== b.evaluation.closestRemaining) {
-          return a.evaluation.closestRemaining - b.evaluation.closestRemaining;
-        }
-        return b.evaluation.totalMatchedCount - a.evaluation.totalMatchedCount;
-      });
-  }, [
-    gameState.cards,
-    gameState.calledNumbers,
-    gameState.pattern,
-    gameState.customPatternMask,
-    gameState.freeSpaceEnabled,
-    pinnedIds,
-  ]);
+    const items = gameState.cards.map((card, index) => ({
+      card,
+      displayIndex: index + 1,
+      fastEval: evaluateCardFast(card.grid, evalContext),
+    }));
+    items.sort((a, b) => {
+      if (a.fastEval.isBingo !== b.fastEval.isBingo) {
+        return a.fastEval.isBingo ? -1 : 1;
+      }
+      if (a.fastEval.closestRemaining !== b.fastEval.closestRemaining) {
+        return a.fastEval.closestRemaining - b.fastEval.closestRemaining;
+      }
+      return b.fastEval.totalMatchedCount - a.fastEval.totalMatchedCount;
+    });
+    return items;
+  }, [gameState.cards, evalContext]);
 
   const counts = useMemo(() => {
     let winners = 0;
     let oneAway = 0;
     let threeToGo = 0;
     let pinned = 0;
-    for (const item of evaluatedCards) {
-      if (item.evaluation.isBingo) winners++;
-      if (!item.evaluation.isBingo && item.evaluation.closestRemaining === 1) oneAway++;
-      if (!item.evaluation.isBingo && item.evaluation.closestRemaining <= 3) threeToGo++;
-      if (item.isPinned) pinned++;
+    for (let i = 0; i < evaluatedCards.length; i++) {
+      const item = evaluatedCards[i];
+      if (item.fastEval.isBingo) winners++;
+      if (!item.fastEval.isBingo && item.fastEval.closestRemaining === 1) oneAway++;
+      if (!item.fastEval.isBingo && item.fastEval.closestRemaining <= 3) threeToGo++;
+      if (pinnedIds.has(item.card.id)) pinned++;
     }
     return {
       all: evaluatedCards.length,
@@ -156,19 +160,25 @@ export const CheckerPage: React.FC<CheckerPageProps> = ({
       threeToGo,
       pinned,
     };
-  }, [evaluatedCards]);
+  }, [evaluatedCards, pinnedIds]);
 
   const filteredCards = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = deferredSearch.trim().toLowerCase();
     return evaluatedCards.filter((item) => {
-      if (filterTab === 'winners' && !item.evaluation.isBingo) return false;
-      if (filterTab === 'one_away' && (item.evaluation.isBingo || item.evaluation.closestRemaining !== 1)) {
+      if (filterTab === 'winners' && !item.fastEval.isBingo) return false;
+      if (
+        filterTab === 'one_away' &&
+        (item.fastEval.isBingo || item.fastEval.closestRemaining !== 1)
+      ) {
         return false;
       }
-      if (filterTab === 'three_to_go' && (item.evaluation.isBingo || item.evaluation.closestRemaining > 3)) {
+      if (
+        filterTab === 'three_to_go' &&
+        (item.fastEval.isBingo || item.fastEval.closestRemaining > 3)
+      ) {
         return false;
       }
-      if (filterTab === 'pinned' && !item.isPinned) return false;
+      if (filterTab === 'pinned' && !pinnedIds.has(item.card.id)) return false;
 
       if (!q) return true;
       const cardNumStr = `card #${String(item.displayIndex).padStart(4, '0')}`;
@@ -178,7 +188,40 @@ export const CheckerPage: React.FC<CheckerPageProps> = ({
         cardNumStr.includes(q)
       );
     });
-  }, [evaluatedCards, filterTab, searchQuery]);
+  }, [evaluatedCards, filterTab, deferredSearch, pinnedIds]);
+
+  const pageSize = densityMode === 'compact' ? 60 : 36;
+  const totalPages = Math.max(1, Math.ceil(filteredCards.length / pageSize));
+  const safePage = Math.min(currentPage, totalPages);
+
+  React.useEffect(() => {
+    setCurrentPage(1);
+  }, [filterTab, deferredSearch, densityMode]);
+
+  const visiblePageCards = useMemo(() => {
+    const start = (safePage - 1) * pageSize;
+    return filteredCards.slice(start, start + pageSize).map((item) => ({
+      card: item.card,
+      displayIndex: item.displayIndex,
+      isPinned: pinnedIds.has(item.card.id),
+      evaluation: evaluateCard(
+        item.card.grid,
+        gameState.calledNumbers,
+        gameState.pattern,
+        gameState.customPatternMask,
+        gameState.freeSpaceEnabled
+      ),
+    }));
+  }, [
+    filteredCards,
+    safePage,
+    pageSize,
+    pinnedIds,
+    gameState.calledNumbers,
+    gameState.pattern,
+    gameState.customPatternMask,
+    gameState.freeSpaceEnabled,
+  ]);
 
   const activeEvaluation = useMemo(
     () =>
@@ -515,142 +558,210 @@ export const CheckerPage: React.FC<CheckerPageProps> = ({
           </div>
         </div>
       ) : (
-        <section
-          className={
-            densityMode === 'compact'
-              ? 'grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5'
-              : 'grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3'
-          }
-        >
-          {filteredCards.map(({ card, displayIndex, evaluation, isPinned }) => {
-            const isCompact = densityMode === 'compact';
-            return (
-              <div
-                key={card.id}
-                role="button"
-                tabIndex={0}
-                onClick={() => openCardInspector(card.id, card.grid, false)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    openCardInspector(card.id, card.grid, false);
-                  }
-                }}
-                className={`group rounded-xl border bg-white text-left transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#115E35] ${
-                  evaluation.isBingo
-                    ? 'border-[#115E35] ring-1 ring-[#115E35]/20'
-                    : 'border-[#E4E4E0] hover:border-[#B8B8B0]'
-                } ${isCompact ? 'p-3.5' : 'p-5'}`}
-              >
-                {/* Card Header */}
-                <div className="mb-3 flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="flex items-baseline gap-2">
-                      <h2
-                        className={`font-display font-bold text-[#141923] truncate ${
-                          isCompact ? 'text-sm' : 'text-base'
-                        }`}
+        <>
+          <section
+            className={
+              densityMode === 'compact'
+                ? 'grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5'
+                : 'grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3'
+            }
+          >
+            {visiblePageCards.map(({ card, displayIndex, evaluation, isPinned }) => {
+              const isCompact = densityMode === 'compact';
+              return (
+                <div
+                  key={card.id}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => openCardInspector(card.id, card.grid, false)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      openCardInspector(card.id, card.grid, false);
+                    }
+                  }}
+                  className={`group rounded-xl border bg-white text-left transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#115E35] ${
+                    evaluation.isBingo
+                      ? 'border-[#115E35] ring-1 ring-[#115E35]/20'
+                      : 'border-[#E4E4E0] hover:border-[#B8B8B0]'
+                  } ${isCompact ? 'p-3.5' : 'p-5'}`}
+                >
+                  {/* Card Header */}
+                  <div className="mb-3 flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-baseline gap-2">
+                        <h2
+                          className={`font-display font-bold text-[#141923] truncate ${
+                            isCompact ? 'text-sm' : 'text-base'
+                          }`}
+                        >
+                          {formatCardHeading(card.id, displayIndex)}
+                        </h2>
+                        <span className="font-mono text-[11px] font-medium text-[#8B929E] shrink-0">
+                          {card.id}
+                        </span>
+                      </div>
+                      <p
+                        className={`mt-0.5 font-medium tabular-nums ${
+                          evaluation.isBingo
+                            ? 'text-[#115E35] font-semibold'
+                            : evaluation.closestRemaining === 1
+                              ? 'text-[#D97706] font-semibold'
+                              : 'text-[#5C6470]'
+                        } ${isCompact ? 'text-[11px]' : 'text-xs'}`}
                       >
-                        {formatCardHeading(card.id, displayIndex)}
-                      </h2>
-                      <span className="font-mono text-[11px] font-medium text-[#8B929E] shrink-0">
-                        {card.id}
-                      </span>
+                        {evaluation.isBingo
+                          ? `${evaluation.totalMatchedCount}/24 marked · BINGO`
+                          : `${evaluation.totalMatchedCount}/24 marked · ${evaluation.closestRemaining} to win`}
+                      </p>
                     </div>
-                    <p
-                      className={`mt-0.5 font-medium tabular-nums ${
-                        evaluation.isBingo
-                          ? 'text-[#115E35] font-semibold'
-                          : evaluation.closestRemaining === 1
-                            ? 'text-[#D97706] font-semibold'
-                            : 'text-[#5C6470]'
-                      } ${isCompact ? 'text-[11px]' : 'text-xs'}`}
-                    >
-                      {evaluation.isBingo
-                        ? `${evaluation.totalMatchedCount}/24 marked · BINGO`
-                        : `${evaluation.totalMatchedCount}/24 marked · ${evaluation.closestRemaining} to win`}
-                    </p>
-                  </div>
 
-                  <button
-                    type="button"
-                    onClick={(e) => togglePin(e, card.id)}
-                    aria-label={isPinned ? `Unpin ${card.id}` : `Pin ${card.id}`}
-                    aria-pressed={isPinned}
-                    className={`rounded-md p-1 transition-colors cursor-pointer ${
-                      isPinned
-                        ? 'text-[#115E35]'
-                        : 'text-[#9CA3AF] hover:bg-[#F4F4F0] hover:text-[#141923]'
-                    }`}
-                  >
-                    <Bookmark className="h-4 w-4" fill={isPinned ? 'currentColor' : 'none'} />
-                  </button>
-                </div>
-
-                {/* B-I-N-G-O Header Row */}
-                <div className={`grid grid-cols-5 ${isCompact ? 'mb-1.5 gap-1.5' : 'mb-2 gap-2'}`}>
-                  {BINGO_LETTERS.map((letter) => (
-                    <div
-                      key={letter}
-                      className={`flex items-center justify-center rounded-md bg-[#115E35] font-display font-bold text-white ${
-                        isCompact ? 'h-7 text-xs' : 'h-9 text-sm'
+                    <button
+                      type="button"
+                      onClick={(e) => togglePin(e, card.id)}
+                      aria-label={isPinned ? `Unpin ${card.id}` : `Pin ${card.id}`}
+                      aria-pressed={isPinned}
+                      className={`rounded-md p-1 transition-colors cursor-pointer ${
+                        isPinned
+                          ? 'text-[#115E35]'
+                          : 'text-[#9CA3AF] hover:bg-[#F4F4F0] hover:text-[#141923]'
                       }`}
                     >
-                      {letter}
-                    </div>
-                  ))}
-                </div>
+                      <Bookmark className="h-4 w-4" fill={isPinned ? 'currentColor' : 'none'} />
+                    </button>
+                  </div>
 
-                {/* 5x5 Number Grid */}
-                <div className={`grid grid-cols-5 ${isCompact ? 'gap-1.5' : 'gap-2'}`}>
-                  {card.grid.map((row, rIdx) =>
-                    row.map((val, cIdx) => {
-                      const isCenterFree = rIdx === 2 && cIdx === 2 && val === null;
-                      const isMatched = evaluation.matchedMasks[rIdx]?.[cIdx] ?? false;
-                      const isWinningCell = evaluation.winningCellMasks[rIdx]?.[cIdx] ?? false;
-                      const isLatestCalled = val !== null && lastBall === val;
+                  {/* B-I-N-G-O Header Row */}
+                  <div className={`grid grid-cols-5 ${isCompact ? 'mb-1.5 gap-1.5' : 'mb-2 gap-2'}`}>
+                    {BINGO_LETTERS.map((letter) => (
+                      <div
+                        key={letter}
+                        className={`flex items-center justify-center rounded-md bg-[#115E35] font-display font-bold text-white ${
+                          isCompact ? 'h-7 text-xs' : 'h-9 text-sm'
+                        }`}
+                      >
+                        {letter}
+                      </div>
+                    ))}
+                  </div>
 
-                      if (isCenterFree) {
+                  {/* 5x5 Number Grid */}
+                  <div className={`grid grid-cols-5 ${isCompact ? 'gap-1.5' : 'gap-2'}`}>
+                    {card.grid.map((row, rIdx) =>
+                      row.map((val, cIdx) => {
+                        const isCenterFree = rIdx === 2 && cIdx === 2 && val === null;
+                        const isMatched = evaluation.matchedMasks[rIdx]?.[cIdx] ?? false;
+                        const isWinningCell = evaluation.winningCellMasks[rIdx]?.[cIdx] ?? false;
+                        const isLatestCalled = val !== null && lastBall === val;
+
+                        if (isCenterFree) {
+                          return (
+                            <div
+                              key={`${rIdx}-${cIdx}`}
+                              className={`flex aspect-square items-center justify-center rounded-md ${
+                                isWinningCell
+                                  ? 'bg-[#115E35] text-white'
+                                  : 'bg-[#F4F4F0] text-[#115E35]'
+                              }`}
+                            >
+                              <Star
+                                className={isCompact ? 'h-3.5 w-3.5' : 'h-4 w-4'}
+                                fill={gameState.freeSpaceEnabled ? 'currentColor' : 'none'}
+                              />
+                            </div>
+                          );
+                        }
+
                         return (
                           <div
                             key={`${rIdx}-${cIdx}`}
-                            className={`flex aspect-square items-center justify-center rounded-md ${
-                              isWinningCell
+                            className={`flex aspect-square items-center justify-center rounded-md font-mono font-semibold tabular-nums transition-colors ${
+                              isCompact ? 'text-xs' : 'text-sm'
+                            } ${
+                              isWinningCell || isLatestCalled
                                 ? 'bg-[#115E35] text-white'
-                                : 'bg-[#F4F4F0] text-[#115E35]'
+                                : isMatched
+                                  ? 'bg-[#DC2626] text-white'
+                                  : 'bg-[#F4F4F0] text-[#141923]'
                             }`}
                           >
-                            <Star
-                              className={isCompact ? 'h-3.5 w-3.5' : 'h-4 w-4'}
-                              fill={gameState.freeSpaceEnabled ? 'currentColor' : 'none'}
-                            />
+                            {val ?? '—'}
                           </div>
                         );
-                      }
-
-                      return (
-                        <div
-                          key={`${rIdx}-${cIdx}`}
-                          className={`flex aspect-square items-center justify-center rounded-md font-mono font-semibold tabular-nums transition-colors ${
-                            isCompact ? 'text-xs' : 'text-sm'
-                          } ${
-                            isWinningCell || isLatestCalled
-                              ? 'bg-[#115E35] text-white'
-                              : isMatched
-                                ? 'bg-[#DC2626] text-white'
-                                : 'bg-[#F4F4F0] text-[#141923]'
-                          }`}
-                        >
-                          {val ?? '—'}
-                        </div>
-                      );
-                    })
-                  )}
+                      })
+                    )}
+                  </div>
                 </div>
+              );
+            })}
+          </section>
+
+          {totalPages > 1 && (
+            <div className="mt-5 flex flex-col items-center justify-between gap-3 rounded-xl border border-[#E4E4E0] bg-white px-4 py-3 sm:flex-row">
+              <p className="text-xs font-medium text-[#5C6470] tabular-nums">
+                Showing{' '}
+                <span className="font-semibold text-[#141923]">
+                  {((safePage - 1) * pageSize + 1).toLocaleString()}–
+                  {Math.min(safePage * pageSize, filteredCards.length).toLocaleString()}
+                </span>{' '}
+                of{' '}
+                <span className="font-semibold text-[#141923]">
+                  {filteredCards.length.toLocaleString()}
+                </span>{' '}
+                cards
+              </p>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={safePage <= 1}
+                  onClick={() => {
+                    setCurrentPage(1);
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  className="rounded-lg border border-[#D8D8D2] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#141923] hover:bg-[#F1F1ED] disabled:opacity-45 cursor-pointer"
+                >
+                  First
+                </button>
+                <button
+                  type="button"
+                  disabled={safePage <= 1}
+                  onClick={() => {
+                    setCurrentPage((p) => Math.max(1, p - 1));
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  className="rounded-lg border border-[#D8D8D2] bg-white px-3 py-1.5 text-xs font-semibold text-[#141923] hover:bg-[#F1F1ED] disabled:opacity-45 cursor-pointer"
+                >
+                  Prev
+                </button>
+                <span className="px-2 font-mono text-xs font-semibold text-[#141923] tabular-nums">
+                  {safePage.toLocaleString()} / {totalPages.toLocaleString()}
+                </span>
+                <button
+                  type="button"
+                  disabled={safePage >= totalPages}
+                  onClick={() => {
+                    setCurrentPage((p) => Math.min(totalPages, p + 1));
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  className="rounded-lg border border-[#D8D8D2] bg-white px-3 py-1.5 text-xs font-semibold text-[#141923] hover:bg-[#F1F1ED] disabled:opacity-45 cursor-pointer"
+                >
+                  Next
+                </button>
+                <button
+                  type="button"
+                  disabled={safePage >= totalPages}
+                  onClick={() => {
+                    setCurrentPage(totalPages);
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  className="rounded-lg border border-[#D8D8D2] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#141923] hover:bg-[#F1F1ED] disabled:opacity-45 cursor-pointer"
+                >
+                  Last
+                </button>
               </div>
-            );
-          })}
-        </section>
+            </div>
+          )}
+        </>
       )}
 
       {/* Single Card Checker & Claim Modal */}

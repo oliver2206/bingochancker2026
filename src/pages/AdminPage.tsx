@@ -31,7 +31,8 @@ import {
   BINGO_LETTERS,
   COLUMN_RANGES,
   PATTERN_OPTIONS,
-  evaluateCard,
+  compileEvalContext,
+  evaluateCardFast,
   formatBall,
   generateRandomCardGrid,
   getPatternPreviewMask,
@@ -62,6 +63,10 @@ interface AdminPageProps {
   }) => Promise<void>;
   onGenerateCards: (count: number) => Promise<BingoCardRecord[]>;
   onGenerateBulkCards: (count: number, onProgress?: (done: number, total: number) => void) => Promise<number>;
+  onImportCardsBatch?: (
+    cards: { id?: string; label: string; grid: BingoGrid }[],
+    onProgress?: (done: number, total: number) => void
+  ) => Promise<number>;
   onSaveCard: (payload: { id?: string; label: string; grid: BingoGrid }) => Promise<BingoCardRecord>;
   onDeleteCard: (id: string) => Promise<void>;
   onResolveClaim: (id: string, status: ClaimStatus) => Promise<void>;
@@ -97,6 +102,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   onUpdateSettings,
   onGenerateCards,
   onGenerateBulkCards,
+  onImportCardsBatch,
   onSaveCard,
   onDeleteCard,
   onResolveClaim,
@@ -138,6 +144,9 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [clearingCards, setClearingCards] = useState(false);
   const [clearProgress, setClearProgress] = useState<{ deleted: number; total: number } | null>(null);
   const [cardsError, setCardsError] = useState<string | null>(null);
+  const [cardsSearchQuery, setCardsSearchQuery] = useState('');
+  const deferredCardsSearch = React.useDeferredValue(cardsSearchQuery);
+  const [cardsTablePage, setCardsTablePage] = useState(1);
 
   const activePatternMeta = useMemo(
     () => PATTERN_OPTIONS.find((p) => p.id === gameState.pattern) ?? PATTERN_OPTIONS[0],
@@ -201,18 +210,28 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       ? gameState.calledNumbers[gameState.calledNumbers.length - 1]
       : null;
 
+  const evalContext = useMemo(
+    () =>
+      compileEvalContext(
+        gameState.calledNumbers,
+        gameState.pattern,
+        gameState.customPatternMask,
+        gameState.freeSpaceEnabled
+      ),
+    [
+      gameState.calledNumbers,
+      gameState.pattern,
+      gameState.customPatternMask,
+      gameState.freeSpaceEnabled,
+    ]
+  );
+
   const cardStandings = useMemo(() => {
     return gameState.cards
-      .map((card) => {
-        const evalRes = evaluateCard(
-          card.grid,
-          gameState.calledNumbers,
-          gameState.pattern,
-          gameState.customPatternMask,
-          gameState.freeSpaceEnabled
-        );
-        return { card, evalRes };
-      })
+      .map((card) => ({
+        card,
+        evalRes: evaluateCardFast(card.grid, evalContext),
+      }))
       .sort((a, b) => {
         if (a.evalRes.isBingo !== b.evalRes.isBingo) return a.evalRes.isBingo ? -1 : 1;
         if (a.evalRes.closestRemaining !== b.evalRes.closestRemaining) {
@@ -220,15 +239,39 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         }
         return b.evalRes.totalMatchedCount - a.evalRes.totalMatchedCount;
       });
-  }, [
-    gameState.cards,
-    gameState.calledNumbers,
-    gameState.pattern,
-    gameState.customPatternMask,
-    gameState.freeSpaceEnabled,
-  ]);
+  }, [gameState.cards, evalContext]);
 
-  const winningCardCount = cardStandings.filter((s) => s.evalRes.isBingo).length;
+  const filteredCardStandings = useMemo(() => {
+    const q = deferredCardsSearch.trim().toLowerCase();
+    if (!q) return cardStandings;
+    return cardStandings.filter(
+      ({ card }) =>
+        card.id.toLowerCase().includes(q) || card.label.toLowerCase().includes(q)
+    );
+  }, [cardStandings, deferredCardsSearch]);
+
+  const adminCardsPageSize = 100;
+  const adminCardsTotalPages = Math.max(
+    1,
+    Math.ceil(filteredCardStandings.length / adminCardsPageSize)
+  );
+  const safeAdminCardsPage = Math.min(cardsTablePage, adminCardsTotalPages);
+  const visibleAdminStandings = useMemo(() => {
+    const start = (safeAdminCardsPage - 1) * adminCardsPageSize;
+    return filteredCardStandings.slice(start, start + adminCardsPageSize);
+  }, [filteredCardStandings, safeAdminCardsPage]);
+
+  useEffect(() => {
+    setCardsTablePage(1);
+  }, [deferredCardsSearch]);
+
+  const winningCardCount = useMemo(() => {
+    let count = 0;
+    for (let i = 0; i < cardStandings.length; i++) {
+      if (cardStandings[i].evalRes.isBingo) count++;
+    }
+    return count;
+  }, [cardStandings]);
   const pendingClaimsCount = gameState.claims.filter((c) => c.status === 'PENDING').length;
   const authorizedDeviceCount = activeSessions.filter((s) => s.status === 'AUTHORIZED').length;
 
@@ -338,19 +381,32 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     const file = e.target.files?.[0];
     if (!file) return;
     setImportingPdf(true);
+    setCardsError(null);
     setPdfImportFeedback(null);
     try {
       const parsedCards = await parseBingoCardsFromFile(file);
       if (parsedCards.length === 0) {
         throw new Error('No valid bingo card numbers found in the file.');
       }
-      for (const c of parsedCards) {
-        await onSaveCard({ id: c.id, label: c.label, grid: c.grid });
+      if (onImportCardsBatch && parsedCards.length > 5) {
+        const importedCount = await onImportCardsBatch(
+          parsedCards.map((c) => ({ id: c.id, label: c.label, grid: c.grid })),
+          (done, total) => {
+            setPdfImportFeedback(
+              `Importing cards: ${done.toLocaleString()} / ${total.toLocaleString()}...`
+            );
+          }
+        );
+        setPdfImportFeedback(`Successfully imported ${importedCount.toLocaleString()} card(s) from PDF!`);
+      } else {
+        for (const c of parsedCards) {
+          await onSaveCard({ id: c.id, label: c.label, grid: c.grid });
+        }
+        setPdfImportFeedback(`Successfully imported ${parsedCards.length} card(s) from PDF!`);
       }
-      setPdfImportFeedback(`Successfully imported ${parsedCards.length} card(s) from PDF!`);
       window.setTimeout(() => setPdfImportFeedback(null), 5000);
     } catch (err: unknown) {
-      setPdfImportFeedback(err instanceof Error ? err.message : 'Could not parse PDF file.');
+      setCardsError(getFriendlyFirestoreError(err));
     } finally {
       setImportingPdf(false);
       e.target.value = '';
@@ -969,7 +1025,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   className="inline-flex items-center gap-1.5 rounded-lg border border-[#115E35] bg-[#115E35] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0D4A2A] whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Palette className="h-3.5 w-3.5" />
-                  Card Designer &amp; PDF (10k)
+                  Card Designer &amp; PDF (30k)
                 </button>
                 <button
                   type="button"
@@ -977,7 +1033,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   disabled={gameState.cards.length === 0}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-[#D8D8D2] bg-white px-3 py-1.5 text-xs font-semibold text-[#141923] hover:bg-[#F1F1ED] disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  Export PDF ({gameState.cards.length})
+                  Export PDF ({gameState.cards.length.toLocaleString()})
                 </button>
                 <button
                   type="button"
@@ -1152,6 +1208,31 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               </form>
             )}
 
+            {gameState.cards.length > 0 && (
+              <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                <input
+                  type="search"
+                  value={cardsSearchQuery}
+                  onChange={(e) => setCardsSearchQuery(e.target.value)}
+                  placeholder="Search Card ID or label..."
+                  aria-label="Search registered cards"
+                  className="w-full sm:w-64 rounded-lg border border-[#D8D8D2] bg-[#FAFAF8] px-3 py-1.5 text-xs text-[#141923] placeholder:text-[#8B929E] focus:border-[#141923] focus:bg-white focus:outline-none"
+                />
+                <span className="text-[11px] font-medium text-[#5C6470] tabular-nums">
+                  Showing{' '}
+                  {filteredCardStandings.length === 0
+                    ? 0
+                    : ((safeAdminCardsPage - 1) * adminCardsPageSize + 1).toLocaleString()}
+                  –
+                  {Math.min(
+                    safeAdminCardsPage * adminCardsPageSize,
+                    filteredCardStandings.length
+                  ).toLocaleString()}{' '}
+                  of {filteredCardStandings.length.toLocaleString()}
+                </span>
+              </div>
+            )}
+
             <div className="max-h-[380px] overflow-y-auto">
               <table className="w-full text-left text-xs">
                 <thead className="sticky top-0 border-b border-[#E4E4E0] bg-white text-[#5C6470]">
@@ -1164,16 +1245,24 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#EEEEEA]">
-                  {cardStandings.length === 0 ? (
+                  {visibleAdminStandings.length === 0 ? (
                     <tr>
                       <td colSpan={5} className="py-8 text-center text-xs text-[#5C6470]">
-                        0 registered cards. Use <span className="font-semibold text-[#141923]">Add Custom Card</span>,{' '}
-                        <span className="font-semibold text-[#141923]">Import PDF</span>, or{' '}
-                        <span className="font-semibold text-[#141923]">Generate 5</span> to register cards.
+                        {gameState.cards.length === 0 ? (
+                          <>
+                            0 registered cards. Use{' '}
+                            <span className="font-semibold text-[#141923]">Add Custom Card</span>,{' '}
+                            <span className="font-semibold text-[#141923]">Import PDF</span>, or{' '}
+                            <span className="font-semibold text-[#141923]">Generate 5</span> to
+                            register cards.
+                          </>
+                        ) : (
+                          'No registered cards match your search.'
+                        )}
                       </td>
                     </tr>
                   ) : (
-                    cardStandings.map(({ card, evalRes }) => (
+                    visibleAdminStandings.map(({ card, evalRes }) => (
                       <tr key={card.id} className="hover:bg-[#FAFAF8]">
                         <td className="py-2.5 pr-3 font-mono font-bold text-[#141923] whitespace-nowrap">
                           {card.id}
@@ -1219,6 +1308,33 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 </tbody>
               </table>
             </div>
+
+            {adminCardsTotalPages > 1 && (
+              <div className="mt-3 flex items-center justify-between border-t border-[#EEEEEA] pt-3">
+                <button
+                  type="button"
+                  disabled={safeAdminCardsPage <= 1}
+                  onClick={() => setCardsTablePage((p) => Math.max(1, p - 1))}
+                  className="rounded border border-[#D8D8D2] bg-white px-2.5 py-1 text-xs font-semibold text-[#141923] hover:bg-[#F1F1ED] disabled:opacity-45 cursor-pointer"
+                >
+                  Previous
+                </button>
+                <span className="font-mono text-xs font-semibold text-[#5C6470] tabular-nums">
+                  Page {safeAdminCardsPage.toLocaleString()} of{' '}
+                  {adminCardsTotalPages.toLocaleString()}
+                </span>
+                <button
+                  type="button"
+                  disabled={safeAdminCardsPage >= adminCardsTotalPages}
+                  onClick={() =>
+                    setCardsTablePage((p) => Math.min(adminCardsTotalPages, p + 1))
+                  }
+                  className="rounded border border-[#D8D8D2] bg-white px-2.5 py-1 text-xs font-semibold text-[#141923] hover:bg-[#F1F1ED] disabled:opacity-45 cursor-pointer"
+                >
+                  Next
+                </button>
+              </div>
+            )}
           </div>
         </section>
       </div>

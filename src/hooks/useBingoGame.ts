@@ -41,8 +41,12 @@ import {
 } from '../firebase';
 import {
   BLUEPRINT_CONSTRAINTS,
+  CARD_PACK_SIZE,
+  MAX_HALL_CARDS,
+  appendGridToPackFlat,
   createDefaultCustomPattern,
   evaluateCard,
+  extractGridFromPackFlat,
   flatToGrid,
   flatToMask,
   generateRandomCardGrid,
@@ -127,6 +131,24 @@ function sanitizeCardId(rawId: string): string {
   return cleaned || `CARD-${Date.now().toString(36).toUpperCase()}`;
 }
 
+function extractTrailingNumber(id: string): number | null {
+  const match = /(\d+)$/.exec(id);
+  return match ? Number.parseInt(match[1], 10) : null;
+}
+
+function compareCardIdsFast(aId: string, bId: string): number {
+  const aNum = extractTrailingNumber(aId);
+  const bNum = extractTrailingNumber(bId);
+  if (aNum !== null && bNum !== null) {
+    const aPrefix = aId.slice(0, aId.length - String(aNum).length);
+    const bPrefix = bId.slice(0, bId.length - String(bNum).length);
+    if (aPrefix === bPrefix && aNum !== bNum) {
+      return aNum - bNum;
+    }
+  }
+  return aId < bId ? -1 : aId > bId ? 1 : 0;
+}
+
 export function resolveLoginIdentifierToEmail(identifier: string): string | null {
   const trimmed = identifier.trim().toLowerCase();
   if (!trimmed) return null;
@@ -163,7 +185,12 @@ export function useBingoGame() {
 
   const seedingRef = useRef(false);
   const gameDocExistsRef = useRef<boolean | null>(null);
-  const cardsLoadedRef = useRef<BingoCardRecord[] | null>(null);
+  const legacyCardsRef = useRef<BingoCardRecord[]>([]);
+  const packCardsRef = useRef<BingoCardRecord[]>([]);
+  const packDocsRef = useRef<
+    Map<string, { cardIds: string[]; labels: string[]; gridsFlat: number[]; createdAt: string }>
+  >(new Map());
+  const cardToPackRef = useRef<Map<string, string>>(new Map());
   const justSignedInRef = useRef(false);
   const localLogoutRef = useRef(false);
 
@@ -456,6 +483,34 @@ export function useBingoGame() {
       }
     );
 
+    const syncMergedCards = () => {
+      const legacy = legacyCardsRef.current;
+      const packed = packCardsRef.current;
+      if (legacy.length === 0) {
+        const sorted = packed.slice().sort((a, b) => compareCardIdsFast(a.id, b.id));
+        setCards(sorted);
+        return;
+      }
+      if (packed.length === 0) {
+        const sorted = legacy.slice().sort((a, b) => compareCardIdsFast(a.id, b.id));
+        setCards(sorted);
+        return;
+      }
+      const seen = new Set<string>();
+      const merged: BingoCardRecord[] = [];
+      for (let i = 0; i < packed.length; i++) {
+        seen.add(packed[i].id);
+        merged.push(packed[i]);
+      }
+      for (let i = 0; i < legacy.length; i++) {
+        if (!seen.has(legacy[i].id)) {
+          merged.push(legacy[i]);
+        }
+      }
+      merged.sort((a, b) => compareCardIdsFast(a.id, b.id));
+      setCards(merged);
+    };
+
     const cardsQuery = query(collection(db, 'cards'), where('gameId', '==', GAME_DOC_ID));
     const unsubCards = onSnapshot(
       cardsQuery,
@@ -469,9 +524,8 @@ export function useBingoGame() {
             createdAt: timestampToIso(data.createdAt),
           };
         });
-        loaded.sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
-        cardsLoadedRef.current = loaded;
-        setCards(loaded);
+        legacyCardsRef.current = loaded;
+        syncMergedCards();
       },
       (err) => {
         setError(getFriendlyFirestoreError(err));
@@ -479,9 +533,60 @@ export function useBingoGame() {
       }
     );
 
+    const cardPacksQuery = query(collection(db, 'cardPacks'), where('gameId', '==', GAME_DOC_ID));
+    const unsubCardPacks = onSnapshot(
+      cardPacksQuery,
+      (snapshot) => {
+        const nextPackDocs = new Map<
+          string,
+          { cardIds: string[]; labels: string[]; gridsFlat: number[]; createdAt: string }
+        >();
+        const nextCardToPack = new Map<string, string>();
+        const unpacked: BingoCardRecord[] = [];
+
+        for (const d of snapshot.docs) {
+          const data = d.data();
+          const cardIds = Array.isArray(data.cardIds) ? (data.cardIds as string[]) : [];
+          const labels = Array.isArray(data.labels) ? (data.labels as string[]) : [];
+          const gridsFlat = Array.isArray(data.gridsFlat) ? (data.gridsFlat as number[]) : [];
+          const createdIso = timestampToIso(data.createdAt);
+
+          nextPackDocs.set(d.id, {
+            cardIds,
+            labels,
+            gridsFlat,
+            createdAt: createdIso,
+          });
+
+          for (let i = 0; i < cardIds.length; i++) {
+            const id = typeof cardIds[i] === 'string' ? cardIds[i] : '';
+            if (!id) continue;
+            const label = typeof labels[i] === 'string' ? labels[i] : id;
+            nextCardToPack.set(id, d.id);
+            unpacked.push({
+              id,
+              label,
+              grid: extractGridFromPackFlat(gridsFlat, i),
+              createdAt: createdIso,
+            });
+          }
+        }
+
+        packDocsRef.current = nextPackDocs;
+        cardToPackRef.current = nextCardToPack;
+        packCardsRef.current = unpacked;
+        syncMergedCards();
+      },
+      (err) => {
+        setError(getFriendlyFirestoreError(err));
+        handleFirestoreError(err, OperationType.LIST, 'cardPacks');
+      }
+    );
+
     return () => {
       unsubGame();
       unsubCards();
+      unsubCardPacks();
     };
   }, []);
 
@@ -889,8 +994,35 @@ export function useBingoGame() {
     []
   );
 
+  const ensureMainGameDoc = useCallback(async () => {
+    if (gameDocExistsRef.current === true) return;
+    const gameRef = doc(db, 'games', GAME_DOC_ID);
+    const snap = await getDoc(gameRef);
+    if (!snap.exists()) {
+      await setDoc(gameRef, {
+        roundNumber: gameMeta.roundNumber,
+        roundTitle: gameMeta.roundTitle,
+        calledNumbers: gameMeta.calledNumbers,
+        pattern: gameMeta.pattern,
+        customPatternFlat: maskToFlat(gameMeta.customPatternMask),
+        freeSpaceEnabled: gameMeta.freeSpaceEnabled,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    gameDocExistsRef.current = true;
+    setGameDocExists(true);
+  }, [
+    gameMeta.roundNumber,
+    gameMeta.roundTitle,
+    gameMeta.calledNumbers,
+    gameMeta.pattern,
+    gameMeta.customPatternMask,
+    gameMeta.freeSpaceEnabled,
+  ]);
+
   const generateCards = useCallback(
     async (count = 5): Promise<BingoCardRecord[]> => {
+      await ensureMainGameDoc();
       const safeCount = Math.min(Math.max(1, Math.floor(count)), 20);
       let maxNum = 100;
       for (const c of cards) {
@@ -928,12 +1060,80 @@ export function useBingoGame() {
         handleFirestoreError(err, OperationType.CREATE, 'cards');
       }
     },
-    [cards]
+    [cards, ensureMainGameDoc]
+  );
+
+  const importCardsBatch = useCallback(
+    async (
+      cardsToImport: { id?: string; label: string; grid: BingoGrid }[],
+      onProgress?: (done: number, total: number) => void
+    ): Promise<number> => {
+      if (cardsToImport.length === 0) return 0;
+      await ensureMainGameDoc();
+
+      const capped = cardsToImport.slice(0, MAX_HALL_CARDS);
+      const total = capped.length;
+      const packPrefix = `PACK-${Date.now().toString(36).toUpperCase()}`;
+      const packsPerCommit = 10; // 10 packs * 300 cards = 3,000 cards per commit
+
+      let saved = 0;
+      let batch = writeBatch(db);
+      let opsInBatch = 0;
+
+      for (let i = 0; i < total; i += CARD_PACK_SIZE) {
+        const slice = capped.slice(i, i + CARD_PACK_SIZE);
+        const cardIds: string[] = [];
+        const labels: string[] = [];
+        const gridsFlat: number[] = [];
+
+        for (let j = 0; j < slice.length; j++) {
+          const item = slice[j];
+          const cleanId = sanitizeCardId(
+            item.id || `CARD-${Date.now().toString(36)}-${i + j + 1}`
+          );
+          const cleanLabel =
+            item.label.trim().slice(0, BLUEPRINT_CONSTRAINTS.CARD_LABEL_MAX) || cleanId;
+          cardIds.push(cleanId);
+          labels.push(cleanLabel);
+          appendGridToPackFlat(item.grid, gridsFlat);
+        }
+
+        const packId = `${packPrefix}-${Math.floor(i / CARD_PACK_SIZE)}`;
+        batch.set(doc(db, 'cardPacks', packId), {
+          gameId: GAME_DOC_ID,
+          cardIds,
+          labels,
+          gridsFlat,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        opsInBatch++;
+        saved += slice.length;
+
+        if (opsInBatch >= packsPerCommit || i + CARD_PACK_SIZE >= total) {
+          try {
+            await batch.commit();
+          } catch (err) {
+            handleFirestoreError(err, OperationType.CREATE, 'cardPacks');
+          }
+          onProgress?.(saved, total);
+          batch = writeBatch(db);
+          opsInBatch = 0;
+          if (i + CARD_PACK_SIZE < total) {
+            await new Promise((resolve) => setTimeout(resolve, 20));
+          }
+        }
+      }
+
+      return total;
+    },
+    [ensureMainGameDoc]
   );
 
   const generateBulkCards = useCallback(
     async (count = 1000, onProgress?: (done: number, total: number) => void): Promise<number> => {
-      const safeCount = Math.min(Math.max(1, Math.floor(count)), 10000);
+      await ensureMainGameDoc();
+      const safeCount = Math.min(Math.max(1, Math.floor(count)), MAX_HALL_CARDS);
       let maxNum = 100;
       for (const c of cards) {
         const match = /^CARD-(\d+)$/.exec(c.id);
@@ -943,38 +1143,56 @@ export function useBingoGame() {
         }
       }
 
+      const packPrefix = `PACK-${Date.now().toString(36).toUpperCase()}`;
+      const packsPerCommit = 10; // 3,000 cards per Firestore batch commit
       let created = 0;
-      const batchSize = 400;
+      let batch = writeBatch(db);
+      let opsInBatch = 0;
 
-      for (let i = 0; i < safeCount; i += batchSize) {
-        const currentBatchSize = Math.min(batchSize, safeCount - i);
-        const batch = writeBatch(db);
+      for (let i = 0; i < safeCount; i += CARD_PACK_SIZE) {
+        const packCount = Math.min(CARD_PACK_SIZE, safeCount - i);
+        const cardIds: string[] = [];
+        const labels: string[] = [];
+        const gridsFlat: number[] = [];
 
-        for (let j = 0; j < currentBatchSize; j++) {
+        for (let j = 0; j < packCount; j++) {
           const seq = maxNum + i + j + 1;
-          const id = `CARD-${seq}`;
-          const label = `Fiesta Card #${String(seq).padStart(8, '0')}`;
+          cardIds.push(`CARD-${seq}`);
+          labels.push(`Fiesta Card #${String(seq).padStart(8, '0')}`.slice(0, BLUEPRINT_CONSTRAINTS.CARD_LABEL_MAX));
           const grid = generateRandomCardGrid(seq * 7919 + 42);
-
-          batch.set(doc(db, 'cards', id), {
-            gameId: GAME_DOC_ID,
-            label,
-            gridFlat: gridToFlat(grid),
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
+          appendGridToPackFlat(grid, gridsFlat);
         }
 
-        await batch.commit();
-        created += currentBatchSize;
-        if (onProgress) {
-          onProgress(created, safeCount);
+        const packId = `${packPrefix}-${Math.floor(i / CARD_PACK_SIZE)}`;
+        batch.set(doc(db, 'cardPacks', packId), {
+          gameId: GAME_DOC_ID,
+          cardIds,
+          labels,
+          gridsFlat,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        opsInBatch++;
+        created += packCount;
+
+        if (opsInBatch >= packsPerCommit || i + CARD_PACK_SIZE >= safeCount) {
+          try {
+            await batch.commit();
+          } catch (err) {
+            handleFirestoreError(err, OperationType.CREATE, 'cardPacks');
+          }
+          onProgress?.(created, safeCount);
+          batch = writeBatch(db);
+          opsInBatch = 0;
+          if (i + CARD_PACK_SIZE < safeCount) {
+            await new Promise((resolve) => setTimeout(resolve, 20));
+          }
         }
       }
 
       return safeCount;
     },
-    [cards]
+    [cards, ensureMainGameDoc]
   );
 
   const saveCard = useCallback(
@@ -983,6 +1201,8 @@ export function useBingoGame() {
       if (!validation.valid) {
         throw new Error(validation.errors[0] ?? 'Card grid has errors.');
       }
+      await ensureMainGameDoc();
+
       const cleanLabel =
         payload.label.trim().slice(0, BLUEPRINT_CONSTRAINTS.CARD_LABEL_MAX) || 'Custom Hall Card';
 
@@ -990,8 +1210,41 @@ export function useBingoGame() {
       const cardId = existing
         ? existing.id
         : sanitizeCardId(payload.id || `CARD-${Date.now().toString(36)}`);
-      const path = `cards/${cardId}`;
 
+      const packId = existing ? cardToPackRef.current.get(cardId) : undefined;
+      if (packId) {
+        const packData = packDocsRef.current.get(packId);
+        if (packData) {
+          const idx = packData.cardIds.indexOf(cardId);
+          if (idx >= 0) {
+            const nextLabels = [...packData.labels];
+            nextLabels[idx] = cleanLabel;
+            const nextGridsFlat = [...packData.gridsFlat];
+            const encoded: number[] = [];
+            appendGridToPackFlat(payload.grid, encoded);
+            for (let k = 0; k < 25; k++) {
+              nextGridsFlat[idx * 25 + k] = encoded[k];
+            }
+            try {
+              await updateDoc(doc(db, 'cardPacks', packId), {
+                labels: nextLabels,
+                gridsFlat: nextGridsFlat,
+                updatedAt: serverTimestamp(),
+              });
+              return {
+                id: cardId,
+                label: cleanLabel,
+                grid: payload.grid,
+                createdAt: existing?.createdAt ?? new Date().toISOString(),
+              };
+            } catch (err) {
+              handleFirestoreError(err, OperationType.UPDATE, `cardPacks/${packId}`);
+            }
+          }
+        }
+      }
+
+      const path = `cards/${cardId}`;
       try {
         if (existing) {
           await updateDoc(doc(db, 'cards', cardId), {
@@ -1018,10 +1271,40 @@ export function useBingoGame() {
         handleFirestoreError(err, existing ? OperationType.UPDATE : OperationType.CREATE, path);
       }
     },
-    [cards]
+    [cards, ensureMainGameDoc]
   );
 
   const deleteCard = useCallback(async (id: string): Promise<void> => {
+    const packId = cardToPackRef.current.get(id);
+    if (packId) {
+      const packData = packDocsRef.current.get(packId);
+      if (packData) {
+        const idx = packData.cardIds.indexOf(id);
+        if (idx >= 0) {
+          const nextCardIds = packData.cardIds.filter((_, i) => i !== idx);
+          const nextLabels = packData.labels.filter((_, i) => i !== idx);
+          const nextGridsFlat = packData.gridsFlat.filter(
+            (_, i) => i < idx * 25 || i >= (idx + 1) * 25
+          );
+          try {
+            if (nextCardIds.length === 0) {
+              await deleteDoc(doc(db, 'cardPacks', packId));
+            } else {
+              await updateDoc(doc(db, 'cardPacks', packId), {
+                cardIds: nextCardIds,
+                labels: nextLabels,
+                gridsFlat: nextGridsFlat,
+                updatedAt: serverTimestamp(),
+              });
+            }
+            return;
+          } catch (err) {
+            handleFirestoreError(err, OperationType.DELETE, `cardPacks/${packId}`);
+          }
+        }
+      }
+    }
+
     const path = `cards/${id}`;
     try {
       await deleteDoc(doc(db, 'cards', id));
@@ -1129,12 +1412,67 @@ export function useBingoGame() {
   const clearCards = useCallback(
     async (onProgress?: (deleted: number, total: number) => void): Promise<void> => {
       const batchSize = 200;
-      const seenIds = new Set<string>();
-      const initialIds = cards.map((c) => c.id);
-      const totalEstimate = Math.max(initialIds.length, 1);
-      let deletedCount = 0;
+      const totalEstimate = Math.max(cards.length, 1);
+      let deletedCardEstimate = 0;
 
-      // 1. Delete all currently loaded cards in safe 200-doc batches
+      // 1. Delete all loaded /cardPacks documents first (300 cards per doc = instant 30k deletion)
+      const knownPackIds = Array.from(packDocsRef.current.keys());
+      const seenPackIds = new Set<string>();
+      try {
+        for (let i = 0; i < knownPackIds.length; i += batchSize) {
+          const chunk = knownPackIds.slice(i, i + batchSize);
+          const batch = writeBatch(db);
+          let chunkCards = 0;
+          for (const packId of chunk) {
+            seenPackIds.add(packId);
+            chunkCards += packDocsRef.current.get(packId)?.cardIds.length ?? 0;
+            batch.delete(doc(db, 'cardPacks', packId));
+          }
+          await batch.commit();
+          deletedCardEstimate += chunkCards;
+          onProgress?.(Math.min(deletedCardEstimate, totalEstimate), totalEstimate);
+          if (i + batchSize < knownPackIds.length) {
+            await new Promise((resolve) => setTimeout(resolve, 25));
+          }
+        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, 'cardPacks');
+      }
+
+      // Sweep any remaining /cardPacks docs
+      while (true) {
+        let remainingPacks;
+        try {
+          remainingPacks = await getDocs(
+            query(collection(db, 'cardPacks'), where('gameId', '==', GAME_DOC_ID), limit(batchSize))
+          );
+        } catch (err) {
+          handleFirestoreError(err, OperationType.LIST, 'cardPacks');
+        }
+        const leftoverPacks = remainingPacks.docs.filter((d) => !seenPackIds.has(d.id));
+        if (remainingPacks.empty || leftoverPacks.length === 0) break;
+
+        try {
+          const batch = writeBatch(db);
+          let chunkCards = 0;
+          for (const d of leftoverPacks) {
+            seenPackIds.add(d.id);
+            const data = d.data();
+            chunkCards += Array.isArray(data.cardIds) ? data.cardIds.length : 1;
+            batch.delete(d.ref);
+          }
+          await batch.commit();
+          deletedCardEstimate += chunkCards;
+          onProgress?.(deletedCardEstimate, Math.max(totalEstimate, deletedCardEstimate));
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        } catch (err) {
+          handleFirestoreError(err, OperationType.DELETE, 'cardPacks');
+        }
+      }
+
+      // 2. Delete all individual /cards documents in safe 200-doc batches
+      const seenIds = new Set<string>();
+      const initialIds = legacyCardsRef.current.map((c) => c.id);
       try {
         for (let i = 0; i < initialIds.length; i += batchSize) {
           const chunk = initialIds.slice(i, i + batchSize);
@@ -1144,8 +1482,8 @@ export function useBingoGame() {
             batch.delete(doc(db, 'cards', id));
           }
           await batch.commit();
-          deletedCount += chunk.length;
-          onProgress?.(Math.min(deletedCount, totalEstimate), totalEstimate);
+          deletedCardEstimate += chunk.length;
+          onProgress?.(Math.min(deletedCardEstimate, totalEstimate), totalEstimate);
           if (i + batchSize < initialIds.length) {
             await new Promise((resolve) => setTimeout(resolve, 25));
           }
@@ -1154,7 +1492,7 @@ export function useBingoGame() {
         handleFirestoreError(err, OperationType.DELETE, 'cards');
       }
 
-      // 2. Sweep any remaining Firestore card documents for this game in 200-doc pages
+      // Sweep any remaining /cards documents
       while (true) {
         let remainingSnap;
         try {
@@ -1177,18 +1515,21 @@ export function useBingoGame() {
             batch.delete(d.ref);
           }
           await batch.commit();
-          deletedCount += leftoverDocs.length;
-          onProgress?.(deletedCount, Math.max(totalEstimate, deletedCount));
+          deletedCardEstimate += leftoverDocs.length;
+          onProgress?.(deletedCardEstimate, Math.max(totalEstimate, deletedCardEstimate));
           await new Promise((resolve) => setTimeout(resolve, 25));
         } catch (err) {
           handleFirestoreError(err, OperationType.DELETE, 'cards');
         }
       }
 
-      cardsLoadedRef.current = [];
+      legacyCardsRef.current = [];
+      packCardsRef.current = [];
+      packDocsRef.current = new Map();
+      cardToPackRef.current = new Map();
       setCards([]);
     },
-    [cards]
+    [cards.length]
   );
 
   const listDelegatedAdmins = useCallback(async (): Promise<DelegatedAdminRecord[]> => {
@@ -1296,6 +1637,7 @@ export function useBingoGame() {
     updateSettings,
     generateCards,
     generateBulkCards,
+    importCardsBatch,
     saveCard,
     deleteCard,
     submitClaim,

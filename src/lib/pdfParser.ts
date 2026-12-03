@@ -763,7 +763,7 @@ export async function generateStyledBingoPdf(
 ): Promise<void> {
   const total = existingCards
     ? existingCards.length
-    : Math.min(Math.max(1, Math.floor(exportSettings.count)), 10000);
+    : Math.min(Math.max(1, Math.floor(exportSettings.count)), 30000);
 
   const format = exportSettings.paperSize === 'a4' ? 'a4' : 'letter';
   const pdf = new jsPDF({

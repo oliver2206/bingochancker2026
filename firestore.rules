@@ -150,6 +150,34 @@ service cloud.firestore {
       && data.updatedAt is timestamp;
     }
 
+    function isValidBingoCardPack(data) {
+      return data.keys().hasAll([
+        'gameId',
+        'cardIds',
+        'labels',
+        'gridsFlat',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'gameId',
+        'cardIds',
+        'labels',
+        'gridsFlat',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.gameId is string && data.gameId.size() >= 1 && data.gameId.size() <= 64 && data.gameId.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.cardIds is list && data.cardIds.size() >= 1 && data.cardIds.size() <= 300
+      && data.cardIds[0] is string && data.cardIds[0].size() >= 1 && data.cardIds[0].size() <= 64
+      && data.labels is list && data.labels.size() == data.cardIds.size()
+      && data.labels[0] is string && data.labels[0].size() >= 1 && data.labels[0].size() <= 60
+      && data.gridsFlat is list && data.gridsFlat.size() == data.cardIds.size() * 25
+      && data.gridsFlat[0] is int && data.gridsFlat[0] >= 0 && data.gridsFlat[0] <= 75
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
     function isValidBingoClaim(data) {
       return data.keys().hasAll([
         'gameId',
@@ -305,6 +333,33 @@ service cloud.firestore {
         ])
         && isAdmin();
       allow delete: if isVerifiedUser() && isValidId(cardId) && isAdmin();
+    }
+
+    // Packed bingo card batches (non-PII public game boards, admin-managed, up to 300 cards/doc)
+    match /cardPacks/{packId} {
+      allow get: if isValidId(packId);
+      allow list: if existing().gameId == 'main';
+      allow create: if isVerifiedUser()
+        && isValidId(packId)
+        && isValidBingoCardPack(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin()
+        && exists(/databases/$(database)/documents/games/$(incoming().gameId));
+      allow update: if isVerifiedUser()
+        && isValidId(packId)
+        && isValidBingoCardPack(incoming())
+        && incoming().gameId == existing().gameId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'cardIds',
+          'labels',
+          'gridsFlat',
+          'updatedAt'
+        ])
+        && isAdmin();
+      allow delete: if isVerifiedUser() && isValidId(packId) && isAdmin();
     }
 
     // Player win claims (verified users create their own; admins resolve/clear)

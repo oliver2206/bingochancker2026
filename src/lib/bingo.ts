@@ -1039,3 +1039,132 @@ export function flatToMask(flat: unknown): boolean[][] {
   return mask;
 }
 
+export const MAX_HALL_CARDS = 30000;
+export const CARD_PACK_SIZE = 300;
+
+export interface CompiledEvalContext {
+  calledLookup: Uint8Array;
+  targetMasks: number[];
+  freeSpaceEnabled: boolean;
+}
+
+export interface FastCardStanding {
+  isBingo: boolean;
+  closestRemaining: number;
+  totalMatchedCount: number;
+}
+
+export function compileEvalContext(
+  calledNumbers: number[],
+  pattern: PatternType,
+  customPatternMask: boolean[][],
+  freeSpaceEnabled: boolean
+): CompiledEvalContext {
+  const calledLookup = new Uint8Array(76);
+  for (let i = 0; i < calledNumbers.length; i++) {
+    const n = calledNumbers[i];
+    if (n >= 1 && n <= 75) {
+      calledLookup[n] = 1;
+    }
+  }
+
+  const targets = getWinningTargets(pattern, customPatternMask);
+  const targetMasks: number[] = [];
+  for (let t = 0; t < targets.length; t++) {
+    const mask = targets[t].mask;
+    let bitMask = 0;
+    for (let r = 0; r < 5; r++) {
+      for (let c = 0; c < 5; c++) {
+        if (mask[r][c]) {
+          bitMask |= 1 << (r * 5 + c);
+        }
+      }
+    }
+    targetMasks.push(bitMask);
+  }
+
+  return {
+    calledLookup,
+    targetMasks,
+    freeSpaceEnabled,
+  };
+}
+
+export function evaluateCardFast(
+  grid: BingoGrid,
+  ctx: CompiledEvalContext
+): FastCardStanding {
+  let matchedMask = 0;
+  let totalMatchedCount = 0;
+  const { calledLookup, targetMasks, freeSpaceEnabled } = ctx;
+
+  for (let r = 0; r < 5; r++) {
+    const row = grid[r];
+    const rowOffset = r * 5;
+    for (let c = 0; c < 5; c++) {
+      const val = row?.[c] ?? null;
+      if (r === 2 && c === 2 && val === null) {
+        if (freeSpaceEnabled) {
+          matchedMask |= 1 << 12;
+        }
+      } else if (val !== null && val >= 1 && val <= 75 && calledLookup[val] === 1) {
+        matchedMask |= 1 << (rowOffset + c);
+        totalMatchedCount++;
+      }
+    }
+  }
+
+  let closestRemaining = 99;
+  let isBingo = false;
+
+  for (let t = 0; t < targetMasks.length; t++) {
+    let missing = targetMasks[t] & ~matchedMask;
+    if (missing === 0) {
+      isBingo = true;
+      closestRemaining = 0;
+      break;
+    }
+    // Fast 32-bit Hamming weight (popcount)
+    missing = missing - ((missing >>> 1) & 0x55555555);
+    missing = (missing & 0x33333333) + ((missing >>> 2) & 0x33333333);
+    const count = (((missing + (missing >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24;
+    if (count < closestRemaining) {
+      closestRemaining = count;
+    }
+  }
+
+  if (closestRemaining === 99) {
+    closestRemaining = 0;
+  }
+
+  return {
+    isBingo,
+    closestRemaining,
+    totalMatchedCount,
+  };
+}
+
+export function appendGridToPackFlat(grid: BingoGrid, target: number[]): void {
+  for (let r = 0; r < 5; r++) {
+    for (let c = 0; c < 5; c++) {
+      const val = grid[r]?.[c] ?? null;
+      target.push(val !== null && Number.isInteger(val) && val >= 1 && val <= 75 ? val : 0);
+    }
+  }
+}
+
+export function extractGridFromPackFlat(gridsFlat: unknown[], cardIndex: number): BingoGrid {
+  const offset = cardIndex * 25;
+  const grid: BingoGrid = [];
+  for (let r = 0; r < 5; r++) {
+    const row: (number | null)[] = [];
+    for (let c = 0; c < 5; c++) {
+      const raw = gridsFlat[offset + r * 5 + c];
+      row.push(typeof raw === 'number' && raw >= 1 && raw <= 75 ? raw : null);
+    }
+    grid.push(row);
+  }
+  return grid;
+}
+
+

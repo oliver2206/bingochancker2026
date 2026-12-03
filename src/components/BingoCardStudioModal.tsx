@@ -821,7 +821,7 @@ export const BingoCardStudioModal: React.FC<BingoCardStudioModalProps> = ({
 
   const handleGeneratePdf = async () => {
     if (generatingPdf) return;
-    const safeCount = Math.min(Math.max(1, Math.floor(exportSettings.count)), 10000);
+    const safeCount = Math.min(Math.max(1, Math.floor(exportSettings.count)), 30000);
     setGeneratingPdf(true);
     setProgressText(`Preparing ${safeCount.toLocaleString()} cards...`);
 
@@ -976,7 +976,7 @@ export const BingoCardStudioModal: React.FC<BingoCardStudioModalProps> = ({
                     Bingo Card Designer &amp; PDF Studio
                   </h2>
                   <p className="mt-2 text-sm leading-relaxed text-[#A1A1AA]">
-                    Full layer-based editor with drag-and-drop placement, shapes, custom text, uploaded stickers, undo/redo, and 10,000-card checker-readable PDF export.
+                    Full layer-based editor with drag-and-drop placement, shapes, custom text, uploaded stickers, undo/redo, and 30,000-card checker-readable PDF export.
                   </p>
                   <div className="mt-5 flex flex-wrap items-center gap-3">
                     <button
@@ -2280,7 +2280,7 @@ export const BingoCardStudioModal: React.FC<BingoCardStudioModalProps> = ({
                 >
                   <span className="flex items-center gap-2">
                     <Download className="h-3.5 w-3.5 text-[#4ADE80]" />
-                    Generate &amp; Export PDF (1–10k)
+                    Generate &amp; Export PDF (1–30k)
                   </span>
                   {openSection === 'page' ? (
                     <ChevronDown className="h-3.5 w-3.5" />
@@ -2295,24 +2295,24 @@ export const BingoCardStudioModal: React.FC<BingoCardStudioModalProps> = ({
                         htmlFor="studio-export-count"
                         className="mb-1 block text-[11px] font-semibold text-[#D4D4D8]"
                       >
-                        Total Cards to Generate (1 – 10,000)
+                        Total Cards to Generate (1 – 30,000)
                       </label>
                       <input
                         id="studio-export-count"
                         type="number"
                         min={1}
-                        max={10000}
+                        max={30000}
                         value={exportSettings.count}
                         onChange={(e) =>
                           setExportSettings((prev) => ({
                             ...prev,
-                            count: Math.min(10000, Math.max(1, Number(e.target.value) || 1)),
+                            count: Math.min(30000, Math.max(1, Number(e.target.value) || 1)),
                           }))
                         }
                         className="w-full rounded border border-[#3F3F46] bg-[#27272A] px-2.5 py-1.5 font-mono text-xs font-bold text-white focus:border-[#60A5FA] focus:outline-none"
                       />
                       <div className="mt-2 flex flex-wrap gap-1.5">
-                        {[10, 100, 500, 1000, 5000, 10000].map((n) => (
+                        {[10, 100, 500, 1000, 5000, 10000, 20000, 30000].map((n) => (
                           <button
                             key={n}
                             type="button"
@@ -2410,7 +2410,7 @@ export const BingoCardStudioModal: React.FC<BingoCardStudioModalProps> = ({
                           className="mt-0.5 accent-[#115E35]"
                         />
                         <span>
-                          Also save generated cards into Live Checker standings (recommended for up to 1,000 active hall cards).
+                          Also save generated cards into Live Checker standings (uses packed storage, supports up to 30,000 cards smoothly).
                         </span>
                       </label>
                     )}

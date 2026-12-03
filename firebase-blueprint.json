@@ -137,6 +137,49 @@
         "updatedAt"
       ]
     },
+    "BingoCardPack": {
+      "title": "BingoCardPack",
+      "description": "Packed batch of up to 300 registered 5x5 bingo cards for high-capacity (10k-30k) hall sessions.",
+      "type": "object",
+      "properties": {
+        "gameId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Parent game document ID."
+        },
+        "cardIds": {
+          "type": "array",
+          "description": "Ordered list of up to 300 card IDs in this pack."
+        },
+        "labels": {
+          "type": "array",
+          "description": "Ordered list of up to 300 card labels matching cardIds."
+        },
+        "gridsFlat": {
+          "type": "array",
+          "description": "Concatenated 25-integer grids (0 represents FREE center cell) for all cards in this pack."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when this card pack was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when this card pack was last updated."
+        }
+      },
+      "required": [
+        "gameId",
+        "cardIds",
+        "labels",
+        "gridsFlat",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
     "BingoClaim": {
       "title": "BingoClaim",
       "description": "Player bingo win verification claim submitted for admin review.",
@@ -329,7 +372,13 @@
       "schema": {
         "$ref": "#/entities/BingoCard"
       },
-      "description": "Stores registered 5x5 bingo cards belonging to /games/main."
+      "description": "Stores individual registered 5x5 bingo cards belonging to /games/main."
+    },
+    "/cardPacks/{packId}": {
+      "schema": {
+        "$ref": "#/entities/BingoCardPack"
+      },
+      "description": "Stores packed batches of up to 300 registered 5x5 bingo cards belonging to /games/main."
     },
     "/claims/{claimId}": {
       "schema": {

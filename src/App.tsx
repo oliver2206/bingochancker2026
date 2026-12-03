@@ -43,6 +43,7 @@ export default function App() {
     updateSettings,
     generateCards,
     generateBulkCards,
+    importCardsBatch,
     saveCard,
     deleteCard,
     submitClaim,
@@ -173,6 +174,7 @@ export default function App() {
           onUpdateSettings={updateSettings}
           onGenerateCards={generateCards}
           onGenerateBulkCards={generateBulkCards}
+          onImportCardsBatch={importCardsBatch}
           onSaveCard={saveCard}
           onDeleteCard={deleteCard}
           onResolveClaim={resolveClaim}
