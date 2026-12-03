@@ -1,15 +1,17 @@
 import * as pdfjsLib from 'pdfjs-dist';
-import { jsPDF } from 'jspdf';
+import { GState, jsPDF } from 'jspdf';
 import {
-  BINGO_LETTERS,
   COLUMN_RANGES,
   generateRandomCardGrid,
   type BingoCardRecord,
   type BingoGrid,
 } from './bingo';
 import {
+  createDefaultLayout,
   createDesignFromTemplate,
   type CardDesignConfig,
+  type CustomCardShape,
+  type CustomCardText,
   type PdfExportSettings,
 } from './cardDesign';
 
@@ -309,6 +311,117 @@ function drawVectorHeart(pdf: jsPDF, cx: number, cy: number, size: number, color
   );
 }
 
+function withPdfOpacity(pdf: jsPDF, opacity: number | undefined, drawFn: () => void) {
+  const op = opacity ?? 1;
+  if (op >= 0.99) {
+    drawFn();
+    return;
+  }
+  const clamped = Math.max(0.05, Math.min(1, op));
+  let saved = false;
+  try {
+    pdf.saveGraphicsState();
+    saved = true;
+    pdf.setGState(new GState({ opacity: clamped }));
+    drawFn();
+  } catch {
+    drawFn();
+  } finally {
+    if (saved) {
+      try {
+        pdf.restoreGraphicsState();
+      } catch {
+        // Ignore restore failure
+      }
+    }
+  }
+}
+
+function drawCustomShapeOnPdf(
+  pdf: jsPDF,
+  shape: CustomCardShape,
+  cardX: number,
+  cardY: number,
+  cardW: number,
+  cardH: number,
+  scale: number
+) {
+  withPdfOpacity(pdf, shape.opacity, () => {
+    const cx = cardX + (shape.x / 100) * cardW;
+    const cy = cardY + (shape.y / 100) * cardH;
+    const sw = (shape.w / 100) * cardW;
+    const sh = (shape.h / 100) * cardH;
+
+    const [fR, fG, fB] = hexToRgb(shape.fillColor || '#2563EB');
+    const [sR, sG, sB] = hexToRgb(shape.strokeColor || '#1E40AF');
+    const strokeMm = Math.max(0, shape.strokeWidth * 0.28 * scale);
+
+    if (shape.kind === 'line') {
+      pdf.setDrawColor(sR, sG, sB);
+      pdf.setLineWidth(Math.max(0.25 * scale, strokeMm));
+      pdf.line(cx - sw / 2, cy, cx + sw / 2, cy);
+      return;
+    }
+
+    const hasFill = Boolean(shape.fillEnabled);
+    const hasStroke = shape.strokeWidth > 0;
+    if (!hasFill && !hasStroke) return;
+
+    const style = hasFill && hasStroke ? 'FD' : hasFill ? 'F' : 'S';
+    if (hasFill) pdf.setFillColor(fR, fG, fB);
+    if (hasStroke) {
+      pdf.setDrawColor(sR, sG, sB);
+      pdf.setLineWidth(Math.max(0.2 * scale, strokeMm));
+    }
+
+    if (shape.kind === 'circle') {
+      pdf.ellipse(cx, cy, sw / 2, sh / 2, style);
+      return;
+    }
+
+    const rad = Math.min(sw / 2, sh / 2, (shape.borderRadius || 0) * 0.3 * scale);
+    pdf.roundedRect(cx - sw / 2, cy - sh / 2, sw, sh, rad, rad, style);
+  });
+}
+
+function drawCustomTextOnPdf(
+  pdf: jsPDF,
+  ct: CustomCardText,
+  pdfFont: string,
+  cardX: number,
+  cardY: number,
+  cardW: number,
+  cardH: number,
+  scale: number
+) {
+  const content = (ct.text || '').trim();
+  if (!content) return;
+
+  withPdfOpacity(pdf, ct.opacity, () => {
+    const cx = cardX + (ct.x / 100) * cardW;
+    const cy = cardY + (ct.y / 100) * cardH;
+    const tw = (ct.w / 100) * cardW;
+    const [tR, tG, tB] = hexToRgb(ct.color || '#141923');
+    const fontStyle =
+      ct.bold && ct.italic ? 'bolditalic' : ct.bold ? 'bold' : ct.italic ? 'italic' : 'normal';
+    const fontSizePt = Math.max(5, ct.fontSize * 0.72) * scale;
+
+    pdf.setFont(pdfFont, fontStyle);
+    pdf.setFontSize(fontSizePt);
+    pdf.setTextColor(tR, tG, tB);
+
+    const anchorX =
+      ct.align === 'left' ? cx - tw / 2 : ct.align === 'right' ? cx + tw / 2 : cx;
+    const lines = pdf.splitTextToSize(content, Math.max(8, tw)) as string[];
+    const lineHeightMm = fontSizePt * 0.42;
+    const startY = cy - ((lines.length - 1) * lineHeightMm) / 2 + fontSizePt * 0.12;
+    pdf.text(lines, anchorX, startY, {
+      align: ct.align || 'center',
+      maxWidth: Math.max(8, tw),
+    });
+  });
+}
+
 function drawStyledCardOnPdf(
   pdf: jsPDF,
   design: CardDesignConfig,
@@ -320,6 +433,9 @@ function drawStyledCardOnPdf(
   h: number
 ) {
   const scale = w / 90; // base width ~90mm
+  const layout = design.layout ?? createDefaultLayout(design.headerLayout);
+  const customShapes = Array.isArray(design.customShapes) ? design.customShapes : [];
+  const customTexts = Array.isArray(design.customTexts) ? design.customTexts : [];
 
   // Card surface
   const [bgR, bgG, bgB] = hexToRgb(design.colors.cardBg);
@@ -328,35 +444,63 @@ function drawStyledCardOnPdf(
   pdf.setLineWidth(0.3);
   pdf.roundedRect(x, y, w, h, design.borderRadius * 0.35 * scale, design.borderRadius * 0.35 * scale, 'FD');
 
-  // Top decorative accents
-  if (design.layers.topAccents) {
-    if (design.templateId === 'blue_floral') {
-      const [hR, hG, hB] = hexToRgb(design.colors.headerColor);
-      pdf.setFillColor(hR, hG, hB);
-      for (let i = 0; i < 6; i++) {
-        pdf.circle(x + 6 * scale + i * 3.5 * scale, y + 4 * scale + (i % 2) * 1.5 * scale, 1.3 * scale, 'F');
-        pdf.circle(x + w - 6 * scale - i * 3.5 * scale, y + 4 * scale + (i % 2) * 1.5 * scale, 1.3 * scale, 'F');
+  if (design.backgroundImageUrl) {
+    withPdfOpacity(pdf, design.backgroundOpacity, () => {
+      try {
+        const bgFmt =
+          design.backgroundImageUrl!.startsWith('data:image/jpeg') ||
+          design.backgroundImageUrl!.startsWith('data:image/jpg')
+            ? 'JPEG'
+            : 'PNG';
+        pdf.addImage(design.backgroundImageUrl!, bgFmt, x, y, w, h);
+      } catch {
+        // Fallback safely if image format is incompatible
       }
-    } else {
-      const dotPalette: [number, number, number][] = [
-        [234, 179, 8],
-        [59, 130, 246],
-        [200, 30, 30],
-        [236, 72, 153],
-        [109, 40, 217],
-        [16, 185, 129],
-      ];
-      for (let i = 0; i < 10; i++) {
-        const [dr, dg, db] = dotPalette[i % dotPalette.length];
-        pdf.setFillColor(dr, dg, db);
-        const dx = x + 8 * scale + i * ((w - 16 * scale) / 9);
-        const dy = y + 4.5 * scale + (i % 2 === 0 ? 0 : 1.4 * scale);
-        pdf.circle(dx, dy, 1.05 * scale, 'F');
-      }
+    });
+  }
+
+  // Custom Shapes (Back layer)
+  for (const shape of customShapes) {
+    if (shape.zLayer === 'back') {
+      drawCustomShapeOnPdf(pdf, shape, x, y, w, h, scale);
     }
   }
 
-  const headerAreaTop = y + 9 * scale;
+  // Top decorative accents
+  if (design.layers.topAccents) {
+    withPdfOpacity(pdf, layout.topAccents.opacity, () => {
+      const accCenterX = x + (layout.topAccents.x / 100) * w;
+      const accCenterY = y + (layout.topAccents.y / 100) * h;
+      const accW = (layout.topAccents.w / 100) * w;
+      const accLeft = accCenterX - accW / 2;
+
+      if (design.templateId === 'blue_floral') {
+        const [hR, hG, hB] = hexToRgb(design.colors.headerColor);
+        pdf.setFillColor(hR, hG, hB);
+        for (let i = 0; i < 4; i++) {
+          pdf.circle(accLeft + 2 * scale + i * 3.2 * scale, accCenterY, 1.15 * scale, 'F');
+          pdf.circle(accLeft + accW - 2 * scale - i * 3.2 * scale, accCenterY, 1.15 * scale, 'F');
+        }
+      } else {
+        const dotPalette: [number, number, number][] = [
+          [234, 179, 8],
+          [59, 130, 246],
+          [200, 30, 30],
+          [236, 72, 153],
+          [109, 40, 217],
+          [16, 185, 129],
+        ];
+        for (let i = 0; i < 10; i++) {
+          const [dr, dg, db] = dotPalette[i % dotPalette.length];
+          pdf.setFillColor(dr, dg, db);
+          const dx = accLeft + 2 * scale + i * ((accW - 4 * scale) / 9);
+          const dy = accCenterY + (i % 2 === 0 ? -0.6 * scale : 0.7 * scale);
+          pdf.circle(dx, dy, 1.05 * scale, 'F');
+        }
+      }
+    });
+  }
+
   const pdfFont =
     design.fontFamily === 'serif' || design.fontFamily === 'script'
       ? 'times'
@@ -365,188 +509,248 @@ function drawStyledCardOnPdf(
         : 'helvetica';
 
   // Logo badge
-  const logoCenterX = design.layers.cardNumberBox ? x + w * 0.31 : x + w / 2;
-  const logoCenterY = headerAreaTop + 6.5 * scale;
   if (design.layers.logo) {
-    if (design.logoDataUrl) {
-      try {
-        pdf.addImage(
-          design.logoDataUrl,
-          'PNG',
-          logoCenterX - 6 * scale,
-          logoCenterY - 6 * scale,
-          12 * scale,
-          12 * scale
-        );
-      } catch {
-        // Fallback to circle badge if image format is unsupported
+    withPdfOpacity(pdf, layout.logo.opacity, () => {
+      const logoCenterX = x + (layout.logo.x / 100) * w;
+      const logoCenterY = y + (layout.logo.y / 100) * h;
+      const logoDia = (layout.logo.w / 100) * w;
+      const logoRad = logoDia / 2;
+
+      if (design.logoDataUrl) {
+        try {
+          const logoFmt =
+            design.logoDataUrl.startsWith('data:image/jpeg') ||
+            design.logoDataUrl.startsWith('data:image/jpg')
+              ? 'JPEG'
+              : 'PNG';
+          pdf.addImage(
+            design.logoDataUrl,
+            logoFmt,
+            logoCenterX - logoRad,
+            logoCenterY - logoRad,
+            logoDia,
+            logoDia
+          );
+        } catch {
+          const [tR, tG, tB] = hexToRgb(design.colors.titleColor);
+          pdf.setDrawColor(tR, tG, tB);
+          pdf.setLineWidth(0.45 * scale);
+          pdf.circle(logoCenterX, logoCenterY, logoRad, 'S');
+        }
+      } else {
         const [tR, tG, tB] = hexToRgb(design.colors.titleColor);
         pdf.setDrawColor(tR, tG, tB);
         pdf.setLineWidth(0.45 * scale);
-        pdf.circle(logoCenterX, logoCenterY, 5.5 * scale, 'S');
+        pdf.circle(logoCenterX, logoCenterY, logoRad, 'S');
+        pdf.setFont('helvetica', 'bold');
+        pdf.setFontSize(Math.max(4.5, logoDia * 0.45));
+        pdf.setTextColor(tR, tG, tB);
+        pdf.text(design.logoText.slice(0, 8), logoCenterX, logoCenterY + 1.1 * scale, {
+          align: 'center',
+        });
       }
-    } else {
-      const [tR, tG, tB] = hexToRgb(design.colors.titleColor);
-      pdf.setDrawColor(tR, tG, tB);
-      pdf.setLineWidth(0.45 * scale);
-      pdf.circle(logoCenterX, logoCenterY, 5.5 * scale, 'S');
-      pdf.setFont('helvetica', 'bold');
-      pdf.setFontSize(5.5 * scale);
-      pdf.setTextColor(tR, tG, tB);
-      pdf.text(design.logoText.slice(0, 8), logoCenterX, logoCenterY + 1.2 * scale, {
-        align: 'center',
-      });
-    }
+    });
   }
 
   // Title & Subtitle
   if (design.layers.titleHeader) {
-    const titleX = design.layers.cardNumberBox ? x + w * 0.31 : x + w / 2;
-    const titleY = design.layers.logo ? headerAreaTop + 16.5 * scale : headerAreaTop + 8 * scale;
-    const [tR, tG, tB] = hexToRgb(design.colors.titleColor);
-    pdf.setFont(pdfFont, design.fontFamily === 'script' ? 'italic' : 'bold');
-    pdf.setFontSize(10.5 * scale);
-    pdf.setTextColor(tR, tG, tB);
-    pdf.text(design.title.slice(0, 28), titleX, titleY, { align: 'center' });
+    withPdfOpacity(pdf, layout.titleHeader.opacity, () => {
+      const titleX = x + (layout.titleHeader.x / 100) * w;
+      const titleCenterY = y + (layout.titleHeader.y / 100) * h;
+      const [tR, tG, tB] = hexToRgb(design.colors.titleColor);
+      pdf.setFont(pdfFont, design.fontFamily === 'script' ? 'italic' : 'bold');
+      pdf.setFontSize(Math.max(7, design.titleSize * 0.72) * scale);
+      pdf.setTextColor(tR, tG, tB);
+      pdf.text(design.title.slice(0, 32), titleX, titleCenterY - 0.6 * scale, { align: 'center' });
 
-    const [sR, sG, sB] = hexToRgb(design.colors.subtitleColor);
-    pdf.setFont(pdfFont, 'normal');
-    pdf.setFontSize(6 * scale);
-    pdf.setTextColor(sR, sG, sB);
-    pdf.text(design.subtitle.slice(0, 32), titleX, titleY + 4 * scale, { align: 'center' });
+      const [sR, sG, sB] = hexToRgb(design.colors.subtitleColor);
+      pdf.setFont(pdfFont, 'normal');
+      pdf.setFontSize(Math.max(5, design.subtitleSize * 0.68) * scale);
+      pdf.setTextColor(sR, sG, sB);
+      pdf.text(design.subtitle.slice(0, 36), titleX, titleCenterY + 3.4 * scale, { align: 'center' });
+    });
   }
 
   // Serial Number Box (CARD NO.)
   if (design.layers.cardNumberBox) {
-    const boxW = 29 * scale;
-    const boxH = 7.5 * scale;
-    const boxX = x + w - boxW - 6 * scale;
-    const boxY = headerAreaTop + 6 * scale;
-    pdf.setFillColor(255, 255, 255);
-    pdf.setDrawColor(20, 25, 35);
-    pdf.setLineWidth(0.4 * scale);
-    pdf.rect(boxX, boxY, boxW, boxH, 'FD');
+    withPdfOpacity(pdf, layout.cardNumberBox.opacity, () => {
+      const boxW = (layout.cardNumberBox.w / 100) * w;
+      const boxH = 7.2 * scale;
+      const boxCenterX = x + (layout.cardNumberBox.x / 100) * w;
+      const boxCenterY = y + (layout.cardNumberBox.y / 100) * h;
+      const boxX = boxCenterX - boxW / 2;
+      const boxY = boxCenterY - boxH / 2 - 1.2 * scale;
 
-    pdf.setFont('courier', 'bold');
-    pdf.setFontSize(9 * scale);
-    pdf.setTextColor(20, 25, 35);
-    pdf.text(cardSerialText, boxX + boxW / 2, boxY + 5 * scale, { align: 'center' });
+      pdf.setFillColor(255, 255, 255);
+      pdf.setDrawColor(20, 25, 35);
+      pdf.setLineWidth(0.4 * scale);
+      pdf.rect(boxX, boxY, boxW, boxH, 'FD');
 
-    const [tR, tG, tB] = hexToRgb(design.colors.titleColor);
-    pdf.setFont('helvetica', 'bold');
-    pdf.setFontSize(5.5 * scale);
-    pdf.setTextColor(tR, tG, tB);
-    pdf.text('CARD NO.', boxX + boxW, boxY + boxH + 3.5 * scale, { align: 'right' });
+      pdf.setFont('courier', 'bold');
+      pdf.setFontSize(8.8 * scale);
+      pdf.setTextColor(20, 25, 35);
+      pdf.text(cardSerialText, boxX + boxW / 2, boxY + 4.8 * scale, { align: 'center' });
+
+      const [tR, tG, tB] = hexToRgb(design.colors.titleColor);
+      pdf.setFont('helvetica', 'bold');
+      pdf.setFontSize(5.5 * scale);
+      pdf.setTextColor(tR, tG, tB);
+      pdf.text('CARD NO.', boxX + boxW, boxY + boxH + 3.3 * scale, { align: 'right' });
+    });
   }
 
   // BINGO 5x5 Grid
   if (design.layers.bingoGrid) {
-    const padX = 6.5 * scale;
-    const gridW = w - padX * 2;
-    const cellW = gridW / 5;
-    const gridTop = y + 36 * scale;
-    const headerRowH = 11.5 * scale;
-    const cellH = (h - 52 * scale - headerRowH) / 5;
+    withPdfOpacity(pdf, layout.bingoGrid.opacity, () => {
+      const gridCenterX = x + (layout.bingoGrid.x / 100) * w;
+      const gridCenterY = y + (layout.bingoGrid.y / 100) * h;
+      const gridW = (layout.bingoGrid.w / 100) * w;
+      const gridH = ((layout.bingoGrid.h ?? 55) / 100) * h;
+      const gridLeft = gridCenterX - gridW / 2;
+      const gridTop = gridCenterY - gridH / 2;
+      const cellW = gridW / 5;
+      const headerRowH = gridH * (0.88 / 5.88);
+      const cellH = gridH * (1 / 5.88);
 
-    const [bR, bG, bB] = hexToRgb(design.colors.borderColor);
-    const [hdrR, hdrG, hdrB] = hexToRgb(design.colors.headerColor);
-    const [hdrTxtR, hdrTxtG, hdrTxtB] = hexToRgb(design.colors.headerTextColor);
-    const [numR, numG, numB] = hexToRgb(design.colors.numberColor);
+      const [bR, bG, bB] = hexToRgb(design.colors.borderColor);
+      const [cellR, cellG, cellB] = hexToRgb(design.colors.cellBg || '#FFFFFF');
+      const [hdrR, hdrG, hdrB] = hexToRgb(design.colors.headerColor);
+      const [hdrTxtR, hdrTxtG, hdrTxtB] = hexToRgb(design.colors.headerTextColor);
+      const [numR, numG, numB] = hexToRgb(design.colors.numberColor);
 
-    pdf.setDrawColor(bR, bG, bB);
-    pdf.setLineWidth(design.borderWidth * 0.25 * scale);
+      pdf.setDrawColor(bR, bG, bB);
+      pdf.setLineWidth(design.borderWidth * 0.25 * scale);
 
-    // Header Row (B I N G O)
-    for (let c = 0; c < 5; c++) {
-      const cx = x + padX + c * cellW;
-      if (design.headerFilled) {
-        pdf.setFillColor(hdrR, hdrG, hdrB);
-        pdf.rect(cx, gridTop, cellW, headerRowH, 'FD');
-        pdf.setTextColor(hdrTxtR, hdrTxtG, hdrTxtB);
-      } else {
-        pdf.setFillColor(255, 255, 255);
-        pdf.rect(cx, gridTop, cellW, headerRowH, 'FD');
-        pdf.setTextColor(hdrR, hdrG, hdrB);
-      }
-      pdf.setFont('helvetica', 'bold');
-      pdf.setFontSize(14 * scale);
-      pdf.text(BINGO_LETTERS[c], cx + cellW / 2, gridTop + headerRowH * 0.72, {
-        align: 'center',
-      });
-    }
-
-    // 5x5 Number Cells
-    const numberFontSize =
-      design.numberSize === 'lg' ? 14.5 * scale : design.numberSize === 'sm' ? 10.5 * scale : 12.5 * scale;
-
-    for (let r = 0; r < 5; r++) {
+      // Header Row (B I N G O)
       for (let c = 0; c < 5; c++) {
-        const cx = x + padX + c * cellW;
-        const cy = gridTop + headerRowH + r * cellH;
-        pdf.setFillColor(255, 255, 255);
-        pdf.setDrawColor(bR, bG, bB);
-        pdf.rect(cx, cy, cellW, cellH, 'FD');
-
-        const centerX = cx + cellW / 2;
-        const centerY = cy + cellH / 2;
-
-        if (r === 2 && c === 2 && design.freeSpaceEnabled) {
-          if (design.freeSpaceStyle === 'star') {
-            drawVectorStar(pdf, centerX, centerY, Math.min(cellW, cellH) * 0.34, design.colors.freeSpaceColor);
-          } else if (design.freeSpaceStyle === 'diamond') {
-            drawVectorDiamond(pdf, centerX, centerY, Math.min(cellW, cellH) * 0.3, design.colors.freeSpaceColor);
-          } else if (design.freeSpaceStyle === 'rings') {
-            drawVectorRings(pdf, centerX, centerY, Math.min(cellW, cellH) * 0.28, design.colors.freeSpaceColor);
-          } else if (design.freeSpaceStyle === 'heart') {
-            drawVectorHeart(pdf, centerX, centerY, Math.min(cellW, cellH) * 0.32, design.colors.freeSpaceColor);
-          } else {
-            const [fR, fG, fB] = hexToRgb(design.colors.freeSpaceColor);
-            pdf.setFont('helvetica', 'bold');
-            pdf.setFontSize(8 * scale);
-            pdf.setTextColor(fR, fG, fB);
-            const txt =
-              design.freeSpaceStyle === 'custom'
-                ? design.freeSpaceCustomText.slice(0, 6) || 'FREE'
-                : 'FREE';
-            pdf.text(txt, centerX, centerY + 1.8 * scale, { align: 'center' });
-          }
+        const cx = gridLeft + c * cellW;
+        if (design.headerFilled) {
+          pdf.setFillColor(hdrR, hdrG, hdrB);
+          pdf.rect(cx, gridTop, cellW, headerRowH, 'FD');
+          pdf.setTextColor(hdrTxtR, hdrTxtG, hdrTxtB);
         } else {
-          const val = grid[r][c];
-          if (val !== null) {
-            pdf.setFont(pdfFont, 'bold');
-            pdf.setFontSize(numberFontSize);
-            pdf.setTextColor(numR, numG, numB);
-            pdf.text(String(val), centerX, centerY + numberFontSize * 0.14, {
-              align: 'center',
-            });
+          pdf.setFillColor(cellR, cellG, cellB);
+          pdf.rect(cx, gridTop, cellW, headerRowH, 'FD');
+          pdf.setTextColor(hdrR, hdrG, hdrB);
+        }
+        pdf.setFont('helvetica', 'bold');
+        pdf.setFontSize(Math.min(16, headerRowH * 1.35));
+        pdf.text(design.bingoLetters[c] || 'B', cx + cellW / 2, gridTop + headerRowH * 0.7, {
+          align: 'center',
+        });
+      }
+
+      // 5x5 Number Cells
+      const numberFontSize =
+        design.numberSize === 'lg' ? 14.5 * scale : design.numberSize === 'sm' ? 10.5 * scale : 12.5 * scale;
+
+      for (let r = 0; r < 5; r++) {
+        for (let c = 0; c < 5; c++) {
+          const cx = gridLeft + c * cellW;
+          const cy = gridTop + headerRowH + r * cellH;
+          pdf.setFillColor(cellR, cellG, cellB);
+          pdf.setDrawColor(bR, bG, bB);
+          pdf.rect(cx, cy, cellW, cellH, 'FD');
+
+          const centerX = cx + cellW / 2;
+          const centerY = cy + cellH / 2;
+
+          if (r === 2 && c === 2 && design.freeSpaceEnabled) {
+            if (design.freeSpaceStyle === 'star') {
+              drawVectorStar(pdf, centerX, centerY, Math.min(cellW, cellH) * 0.34, design.colors.freeSpaceColor);
+            } else if (design.freeSpaceStyle === 'diamond') {
+              drawVectorDiamond(pdf, centerX, centerY, Math.min(cellW, cellH) * 0.3, design.colors.freeSpaceColor);
+            } else if (design.freeSpaceStyle === 'rings') {
+              drawVectorRings(pdf, centerX, centerY, Math.min(cellW, cellH) * 0.28, design.colors.freeSpaceColor);
+            } else if (design.freeSpaceStyle === 'heart') {
+              drawVectorHeart(pdf, centerX, centerY, Math.min(cellW, cellH) * 0.32, design.colors.freeSpaceColor);
+            } else {
+              const [fR, fG, fB] = hexToRgb(design.colors.freeSpaceColor);
+              pdf.setFont('helvetica', 'bold');
+              pdf.setFontSize(8 * scale);
+              pdf.setTextColor(fR, fG, fB);
+              const txt =
+                design.freeSpaceStyle === 'custom'
+                  ? design.freeSpaceCustomText.slice(0, 6) || 'FREE'
+                  : 'FREE';
+              pdf.text(txt, centerX, centerY + 1.8 * scale, { align: 'center' });
+            }
+          } else {
+            const val = grid[r][c];
+            if (val !== null) {
+              pdf.setFont(pdfFont, 'bold');
+              pdf.setFontSize(numberFontSize);
+              pdf.setTextColor(numR, numG, numB);
+              pdf.text(String(val), centerX, centerY + numberFontSize * 0.14, {
+                align: 'center',
+              });
+            }
           }
         }
       }
-    }
+    });
   }
 
   // Footer
   if (design.layers.footer) {
-    const footerY = y + h - 6 * scale;
-    const [ftR, ftG, ftB] = hexToRgb(design.colors.footerColor);
-    pdf.setFont('helvetica', 'bold');
-    pdf.setFontSize(6.5 * scale);
-    pdf.setTextColor(ftR, ftG, ftB);
-    pdf.text(design.footerText.slice(0, 32), x + w / 2, footerY, { align: 'center' });
+    withPdfOpacity(pdf, layout.footer.opacity, () => {
+      const footerCenterX = x + (layout.footer.x / 100) * w;
+      const footerY = y + (layout.footer.y / 100) * h + 1.1 * scale;
+      const footerW = (layout.footer.w / 100) * w;
+      const [ftR, ftG, ftB] = hexToRgb(design.colors.footerColor);
+      pdf.setFont('helvetica', 'bold');
+      pdf.setFontSize(Math.max(5, design.footerSize * 0.68) * scale);
+      pdf.setTextColor(ftR, ftG, ftB);
+      pdf.text(design.footerText.slice(0, 38), footerCenterX, footerY, { align: 'center' });
 
-    if (design.layers.topAccents) {
-      const miniPalette: [number, number, number][] = [
-        [236, 72, 153],
-        [59, 130, 246],
-        [234, 179, 8],
-        [200, 30, 30],
-      ];
-      for (let i = 0; i < 4; i++) {
-        const [mr, mg, mb] = miniPalette[i];
-        pdf.setFillColor(mr, mg, mb);
-        pdf.circle(x + 8 * scale + i * 2.5 * scale, footerY - 0.8 * scale, 0.7 * scale, 'F');
-        pdf.circle(x + w - 8 * scale - i * 2.5 * scale, footerY - 0.8 * scale, 0.7 * scale, 'F');
+      if (design.layers.topAccents && design.footerText.length <= 18) {
+        const miniPalette: [number, number, number][] = [
+          [236, 72, 153],
+          [59, 130, 246],
+          [234, 179, 8],
+          [200, 30, 30],
+        ];
+        for (let i = 0; i < 4; i++) {
+          const [mr, mg, mb] = miniPalette[i];
+          pdf.setFillColor(mr, mg, mb);
+          pdf.circle(footerCenterX - footerW / 2 + 3 * scale + i * 2.5 * scale, footerY - 0.8 * scale, 0.7 * scale, 'F');
+          pdf.circle(footerCenterX + footerW / 2 - 3 * scale - i * 2.5 * scale, footerY - 0.8 * scale, 0.7 * scale, 'F');
+        }
       }
+    });
+  }
+
+  // Custom Uploaded Overlay Images / Stickers
+  if (Array.isArray(design.customImages) && design.customImages.length > 0) {
+    for (const img of design.customImages) {
+      withPdfOpacity(pdf, img.opacity, () => {
+        try {
+          const imgW = (img.width / 336) * w;
+          const aspect = img.aspectRatio && img.aspectRatio > 0 ? img.aspectRatio : 1;
+          const imgH = img.rounded ? imgW : imgW / aspect;
+          const cx = x + (img.x / 100) * w;
+          const cy = y + (img.y / 100) * h;
+          const fmt =
+            img.dataUrl.startsWith('data:image/jpeg') || img.dataUrl.startsWith('data:image/jpg')
+              ? 'JPEG'
+              : 'PNG';
+          pdf.addImage(img.dataUrl, fmt, cx - imgW / 2, cy - imgH / 2, imgW, imgH);
+        } catch {
+          // Ignore incompatible image encoding
+        }
+      });
+    }
+  }
+
+  // Custom Freeform Text Layers
+  for (const ct of customTexts) {
+    drawCustomTextOnPdf(pdf, ct, pdfFont, x, y, w, h, scale);
+  }
+
+  // Custom Shapes (Front layer)
+  for (const shape of customShapes) {
+    if (shape.zLayer === 'front') {
+      drawCustomShapeOnPdf(pdf, shape, x, y, w, h, scale);
     }
   }
 }
