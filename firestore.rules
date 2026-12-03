@@ -60,7 +60,12 @@ service cloud.firestore {
         'DIAMOND',
         'LETTER_H',
         'LETTER_Z',
-        'POSTAGE_STAMP'
+        'POSTAGE_STAMP',
+        'SMALL_SQUARE',
+        'BLOCK_OF_FOUR',
+        'T_SHAPE',
+        'V_SHAPE',
+        'C_SHAPE'
       ];
     }
 

@@ -17,7 +17,12 @@ export type PatternType =
   | 'DIAMOND'
   | 'LETTER_H'
   | 'LETTER_Z'
-  | 'POSTAGE_STAMP';
+  | 'POSTAGE_STAMP'
+  | 'SMALL_SQUARE'
+  | 'BLOCK_OF_FOUR'
+  | 'T_SHAPE'
+  | 'V_SHAPE'
+  | 'C_SHAPE';
 
 export type ClaimStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
 
@@ -145,6 +150,31 @@ export const PATTERN_OPTIONS: {
     id: 'POSTAGE_STAMP',
     label: 'Postage Stamp',
     description: '2x2 block in the top-right corner.',
+  },
+  {
+    id: 'SMALL_SQUARE',
+    label: 'Inner Square',
+    description: '3x3 square block in the center of the card.',
+  },
+  {
+    id: 'BLOCK_OF_FOUR',
+    label: 'Block of Four',
+    description: '2x2 square block in the top-left corner.',
+  },
+  {
+    id: 'T_SHAPE',
+    label: 'Letter T',
+    description: 'Top row and middle column.',
+  },
+  {
+    id: 'V_SHAPE',
+    label: 'Letter V',
+    description: 'V chevron from top corners down to center.',
+  },
+  {
+    id: 'C_SHAPE',
+    label: 'Letter C',
+    description: 'Top row, left column, and bottom row.',
   },
 ];
 
@@ -418,6 +448,51 @@ export function getWinningTargets(
       mask[1][3] = true;
       mask[1][4] = true;
       targets.push({ name: 'Postage Stamp', mask });
+      break;
+    }
+    case 'SMALL_SQUARE': {
+      const mask = createEmptyBooleanGrid(false);
+      for (let r = 1; r <= 3; r++) {
+        for (let c = 1; c <= 3; c++) {
+          mask[r][c] = true;
+        }
+      }
+      targets.push({ name: 'Inner Square', mask });
+      break;
+    }
+    case 'BLOCK_OF_FOUR': {
+      const mask = createEmptyBooleanGrid(false);
+      mask[0][0] = true;
+      mask[0][1] = true;
+      mask[1][0] = true;
+      mask[1][1] = true;
+      targets.push({ name: 'Block of Four', mask });
+      break;
+    }
+    case 'T_SHAPE': {
+      const mask = createEmptyBooleanGrid(false);
+      for (let c = 0; c < 5; c++) mask[0][c] = true;
+      for (let r = 0; r < 5; r++) mask[r][2] = true;
+      targets.push({ name: 'Letter T', mask });
+      break;
+    }
+    case 'V_SHAPE': {
+      const mask = createEmptyBooleanGrid(false);
+      mask[0][0] = true; mask[1][1] = true; mask[2][2] = true; mask[3][3] = true; mask[4][4] = true;
+      mask[0][4] = true; mask[1][3] = true;
+      targets.push({ name: 'Letter V', mask });
+      break;
+    }
+    case 'C_SHAPE': {
+      const mask = createEmptyBooleanGrid(false);
+      for (let c = 0; c < 5; c++) {
+        mask[0][c] = true;
+        mask[4][c] = true;
+      }
+      for (let r = 0; r < 5; r++) {
+        mask[r][0] = true;
+      }
+      targets.push({ name: 'Letter C', mask });
       break;
     }
   }

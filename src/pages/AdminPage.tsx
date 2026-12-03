@@ -14,8 +14,12 @@ import {
   LogOut,
   Settings,
   Laptop,
+  FileUp,
+  Palette,
 } from 'lucide-react';
+import { exportCardsPdf, parseBingoCardsFromFile } from '../lib/pdfParser';
 import { AdminSettingsModal, type AdminSettingsTab } from '../components/AdminSettingsModal';
+import { BingoCardStudioModal } from '../components/BingoCardStudioModal';
 import { PatternMiniGrid } from '../components/PatternMiniGrid';
 import type {
   AdminAuthState,
@@ -57,6 +61,7 @@ interface AdminPageProps {
     roundTitle?: string;
   }) => Promise<void>;
   onGenerateCards: (count: number) => Promise<BingoCardRecord[]>;
+  onGenerateBulkCards: (count: number, onProgress?: (done: number, total: number) => void) => Promise<number>;
   onSaveCard: (payload: { id?: string; label: string; grid: BingoGrid }) => Promise<BingoCardRecord>;
   onDeleteCard: (id: string) => Promise<void>;
   onResolveClaim: (id: string, status: ClaimStatus) => Promise<void>;
@@ -91,6 +96,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   onResetRound,
   onUpdateSettings,
   onGenerateCards,
+  onGenerateBulkCards,
   onSaveCard,
   onDeleteCard,
   onResolveClaim,
@@ -123,6 +129,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [newCardLabel, setNewCardLabel] = useState('');
   const [newCardGrid, setNewCardGrid] = useState<BingoGrid>(() => generateRandomCardGrid());
   const [newCardError, setNewCardError] = useState<string | null>(null);
+
+  const fileInputRef = React.useRef<HTMLInputElement | null>(null);
+  const [importingPdf, setImportingPdf] = useState(false);
+  const [pdfImportFeedback, setPdfImportFeedback] = useState<string | null>(null);
+  const [showCardStudio, setShowCardStudio] = useState(false);
 
   useEffect(() => {
     setTitleDraft(gameState.roundTitle);
@@ -269,6 +280,29 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       setNewCardError(null);
     } catch (err: unknown) {
       setNewCardError(err instanceof Error ? err.message : 'Could not save card.');
+    }
+  };
+
+  const handlePdfUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setImportingPdf(true);
+    setPdfImportFeedback(null);
+    try {
+      const parsedCards = await parseBingoCardsFromFile(file);
+      if (parsedCards.length === 0) {
+        throw new Error('No valid bingo card numbers found in the file.');
+      }
+      for (const c of parsedCards) {
+        await onSaveCard({ id: c.id, label: c.label, grid: c.grid });
+      }
+      setPdfImportFeedback(`Successfully imported ${parsedCards.length} card(s) from PDF!`);
+      window.setTimeout(() => setPdfImportFeedback(null), 5000);
+    } catch (err: unknown) {
+      setPdfImportFeedback(err instanceof Error ? err.message : 'Could not parse PDF file.');
+    } finally {
+      setImportingPdf(false);
+      e.target.value = '';
     }
   };
 
@@ -738,7 +772,39 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   Ranked live by proximity to the active winning pattern.
                 </p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowCardStudio(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#115E35] bg-[#115E35] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0D4A2A] whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Palette className="h-3.5 w-3.5" />
+                  Card Designer &amp; PDF (10k)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => exportCardsPdf(gameState.cards, gameState.roundTitle, `ROUND ${gameState.roundNumber}`)}
+                  disabled={gameState.cards.length === 0}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#D8D8D2] bg-white px-3 py-1.5 text-xs font-semibold text-[#141923] hover:bg-[#F1F1ED] disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Export PDF ({gameState.cards.length})
+                </button>
+                <button
+                  type="button"
+                  disabled={importingPdf}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#D8D8D2] bg-white px-3 py-1.5 text-xs font-semibold text-[#141923] hover:bg-[#F1F1ED] disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <FileUp className="h-3.5 w-3.5 text-[#115E35]" />
+                  {importingPdf ? 'Importing PDF...' : 'Import PDF'}
+                </button>
+                <input
+                  type="file"
+                  accept=".pdf,.txt,.csv"
+                  ref={fileInputRef}
+                  onChange={(e) => void handlePdfUpload(e)}
+                  className="hidden"
+                />
                 <button
                   type="button"
                   onClick={() => void onClearCards()}
@@ -769,6 +835,13 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 </button>
               </div>
             </div>
+
+            {pdfImportFeedback && (
+              <div className="mb-4 flex items-center gap-2 rounded-lg border border-[#15803D]/30 bg-[#ECFDF5] px-3.5 py-2 text-xs font-medium text-[#15803D]">
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
+                <span>{pdfImportFeedback}</span>
+              </div>
+            )}
 
             {showNewCardForm && (
               <form
@@ -928,6 +1001,12 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         onRemoveDelegatedAdmin={onRemoveDelegatedAdmin}
         onChangePassword={onChangePassword}
         onSendPasswordReset={onSendPasswordReset}
+      />
+
+      <BingoCardStudioModal
+        open={showCardStudio}
+        onClose={() => setShowCardStudio(false)}
+        onRegisterBatchToChecker={onGenerateBulkCards}
       />
     </main>
   );

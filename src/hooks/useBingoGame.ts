@@ -924,6 +924,52 @@ export function useBingoGame() {
     [cards]
   );
 
+  const generateBulkCards = useCallback(
+    async (count = 1000, onProgress?: (done: number, total: number) => void): Promise<number> => {
+      const safeCount = Math.min(Math.max(1, Math.floor(count)), 10000);
+      let maxNum = 100;
+      for (const c of cards) {
+        const match = /^CARD-(\d+)$/.exec(c.id);
+        if (match) {
+          const parsed = Number.parseInt(match[1], 10);
+          if (parsed > maxNum) maxNum = parsed;
+        }
+      }
+
+      let created = 0;
+      const batchSize = 400;
+
+      for (let i = 0; i < safeCount; i += batchSize) {
+        const currentBatchSize = Math.min(batchSize, safeCount - i);
+        const batch = writeBatch(db);
+
+        for (let j = 0; j < currentBatchSize; j++) {
+          const seq = maxNum + i + j + 1;
+          const id = `CARD-${seq}`;
+          const label = `Fiesta Card #${String(seq).padStart(8, '0')}`;
+          const grid = generateRandomCardGrid(seq * 7919 + 42);
+
+          batch.set(doc(db, 'cards', id), {
+            gameId: GAME_DOC_ID,
+            label,
+            gridFlat: gridToFlat(grid),
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        await batch.commit();
+        created += currentBatchSize;
+        if (onProgress) {
+          onProgress(created, safeCount);
+        }
+      }
+
+      return safeCount;
+    },
+    [cards]
+  );
+
   const saveCard = useCallback(
     async (payload: { id?: string; label: string; grid: BingoGrid }): Promise<BingoCardRecord> => {
       const validation = validateCardGrid(payload.grid);
@@ -1178,6 +1224,7 @@ export function useBingoGame() {
     resetRound,
     updateSettings,
     generateCards,
+    generateBulkCards,
     saveCard,
     deleteCard,
     submitClaim,

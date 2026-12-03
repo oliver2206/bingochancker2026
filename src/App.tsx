@@ -41,6 +41,7 @@ export default function App() {
     resetRound,
     updateSettings,
     generateCards,
+    generateBulkCards,
     saveCard,
     deleteCard,
     submitClaim,
@@ -170,6 +171,7 @@ export default function App() {
           onResetRound={resetRound}
           onUpdateSettings={updateSettings}
           onGenerateCards={generateCards}
+          onGenerateBulkCards={generateBulkCards}
           onSaveCard={saveCard}
           onDeleteCard={deleteCard}
           onResolveClaim={resolveClaim}
