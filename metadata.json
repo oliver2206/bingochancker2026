@@ -1,0 +1,6 @@
+{
+  "name": "Grand Hall Bingo",
+  "description": "Real-time bingo card checker and admin caller console for verifying 75-ball bingo cards, managing winning patterns, and calling live numbers.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
