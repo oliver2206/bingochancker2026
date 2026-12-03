@@ -3,11 +3,44 @@ export type BingoLetter = 'B' | 'I' | 'N' | 'G' | 'O';
 export type BingoGrid = (number | null)[][];
 
 export type PatternType =
-  | 'LETTER_U'
+  | 'LETTER_A'
+  | 'LETTER_B'
+  | 'C_SHAPE'
+  | 'LETTER_D'
+  | 'LETTER_E'
+  | 'LETTER_F'
+  | 'LETTER_G'
+  | 'LETTER_H'
+  | 'LETTER_I'
+  | 'LETTER_J'
+  | 'LETTER_K'
+  | 'LETTER_L'
+  | 'LETTER_M'
   | 'LETTER_N'
+  | 'LETTER_O'
+  | 'LETTER_P'
+  | 'LETTER_Q'
+  | 'LETTER_R'
+  | 'LETTER_S'
+  | 'T_SHAPE'
+  | 'LETTER_U'
+  | 'V_SHAPE'
+  | 'LETTER_W'
+  | 'X_PATTERN'
+  | 'LETTER_Y'
+  | 'LETTER_Z'
+  | 'NUMBER_1'
+  | 'NUMBER_2'
+  | 'NUMBER_3'
+  | 'NUMBER_4'
+  | 'NUMBER_5'
+  | 'NUMBER_6'
+  | 'NUMBER_7'
+  | 'NUMBER_8'
+  | 'NUMBER_9'
+  | 'NUMBER_0'
   | 'ANY_LINE'
   | 'FOUR_CORNERS'
-  | 'X_PATTERN'
   | 'PLUS_SIGN'
   | 'OUTER_FRAME'
   | 'BLACKOUT'
@@ -15,14 +48,9 @@ export type PatternType =
   | 'ROW_ONLY'
   | 'COLUMN_ONLY'
   | 'DIAMOND'
-  | 'LETTER_H'
-  | 'LETTER_Z'
   | 'POSTAGE_STAMP'
   | 'SMALL_SQUARE'
-  | 'BLOCK_OF_FOUR'
-  | 'T_SHAPE'
-  | 'V_SHAPE'
-  | 'C_SHAPE';
+  | 'BLOCK_OF_FOUR';
 
 export type ClaimStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
 
@@ -85,96 +113,285 @@ export const PATTERN_OPTIONS: {
   id: PatternType;
   label: string;
   description: string;
+  category: 'classic' | 'letter' | 'number';
 }[] = [
-  {
-    id: 'LETTER_U',
-    label: 'Letter U',
-    description: 'Left column, bottom row, and right column.',
-  },
-  {
-    id: 'LETTER_N',
-    label: 'Letter N',
-    description: 'Left column, main diagonal, and right column.',
-  },
   {
     id: 'ANY_LINE',
     label: 'Standard Line',
     description: 'Any complete row, column, or main diagonal of 5 squares.',
+    category: 'classic',
   },
   {
     id: 'FOUR_CORNERS',
     label: 'Four Corners',
     description: 'All four outer corner squares of the card.',
-  },
-  {
-    id: 'X_PATTERN',
-    label: 'Letter X',
-    description: 'Both main diagonals intersecting at the center square.',
+    category: 'classic',
   },
   {
     id: 'PLUS_SIGN',
     label: 'Plus Sign',
     description: 'Middle row and middle column intersecting at center.',
+    category: 'classic',
   },
   {
     id: 'OUTER_FRAME',
     label: 'Outer Frame',
     description: 'All 16 squares along the outer perimeter of the card.',
-  },
-  {
-    id: 'BLACKOUT',
-    label: 'Blackout',
-    description: 'Every square on the entire 5x5 bingo card.',
-  },
-  {
-    id: 'CUSTOM',
-    label: 'Custom Grid',
-    description: 'Admin-defined square mask on the 5x5 pattern grid.',
+    category: 'classic',
   },
   {
     id: 'DIAMOND',
     label: 'Diamond',
     description: 'Diamond shape connecting card edges around the center.',
+    category: 'classic',
   },
   {
-    id: 'LETTER_H',
-    label: 'Letter H',
-    description: 'Left and right columns connected by the middle row.',
-  },
-  {
-    id: 'LETTER_Z',
-    label: 'Letter Z',
-    description: 'Top row, bottom row, and counter diagonal.',
+    id: 'BLACKOUT',
+    label: 'Blackout',
+    description: 'Every square on the entire 5x5 bingo card.',
+    category: 'classic',
   },
   {
     id: 'POSTAGE_STAMP',
     label: 'Postage Stamp',
     description: '2x2 block in the top-right corner.',
+    category: 'classic',
   },
   {
     id: 'SMALL_SQUARE',
     label: 'Inner Square',
     description: '3x3 square block in the center of the card.',
+    category: 'classic',
   },
   {
     id: 'BLOCK_OF_FOUR',
     label: 'Block of Four',
     description: '2x2 square block in the top-left corner.',
+    category: 'classic',
   },
   {
-    id: 'T_SHAPE',
-    label: 'Letter T',
-    description: 'Top row and middle column.',
+    id: 'CUSTOM',
+    label: 'Custom Grid',
+    description: 'Admin-defined square mask on the 5x5 pattern grid.',
+    category: 'classic',
+  },
+  // Uppercase Letters A - Z
+  {
+    id: 'LETTER_A',
+    label: 'Letter A',
+    description: 'Uppercase A with arched top, crossbar, and side legs.',
+    category: 'letter',
   },
   {
-    id: 'V_SHAPE',
-    label: 'Letter V',
-    description: 'V chevron from top corners down to center.',
+    id: 'LETTER_B',
+    label: 'Letter B',
+    description: 'Uppercase B with left spine and two rounded loops.',
+    category: 'letter',
   },
   {
     id: 'C_SHAPE',
     label: 'Letter C',
-    description: 'Top row, left column, and bottom row.',
+    description: 'Uppercase C with top row, left column, and bottom row.',
+    category: 'letter',
+  },
+  {
+    id: 'LETTER_D',
+    label: 'Letter D',
+    description: 'Uppercase D with left column and curved right edge.',
+    category: 'letter',
+  },
+  {
+    id: 'LETTER_E',
+    label: 'Letter E',
+    description: 'Uppercase E with left spine and three horizontal bars.',
+    category: 'letter',
+  },
+  {
+    id: 'LETTER_F',
+    label: 'Letter F',
+    description: 'Uppercase F with top row, middle bar, and left column.',
+    category: 'letter',
+  },
+  {
+    id: 'LETTER_G',
+    label: 'Letter G',
+    description: 'Uppercase G framing the card with an inward middle hook.',
+    category: 'letter',
+  },
+  {
+    id: 'LETTER_H',
+    label: 'Letter H',
+    description: 'Uppercase H with left and right columns joined across center.',
+    category: 'letter',
+  },
+  {
+    id: 'LETTER_I',
+    label: 'Letter I',
+    description: 'Uppercase I with top and bottom bars joined by center column.',
+    category: 'letter',
+  },
+  {
+    id: 'LETTER_J',
+    label: 'Letter J',
+    description: 'Uppercase J with top bar, right stem, and curved bottom hook.',
+    category: 'letter',
+  },
+  {
+    id: 'LETTER_K',
+    label: 'Letter K',
+    description: 'Uppercase K with left spine and angled upper/lower arms.',
+    category: 'letter',
+  },
+  {
+    id: 'LETTER_L',
+    label: 'Letter L',
+    description: 'Uppercase L along the left column and bottom row.',
+    category: 'letter',
+  },
+  {
+    id: 'LETTER_M',
+    label: 'Letter M',
+    description: 'Uppercase M with two outer columns and top center chevron.',
+    category: 'letter',
+  },
+  {
+    id: 'LETTER_N',
+    label: 'Letter N',
+    description: 'Uppercase N with left column, main diagonal, and right column.',
+    category: 'letter',
+  },
+  {
+    id: 'LETTER_O',
+    label: 'Letter O',
+    description: 'Uppercase O forming a rounded ring around the card.',
+    category: 'letter',
+  },
+  {
+    id: 'LETTER_P',
+    label: 'Letter P',
+    description: 'Uppercase P with left spine and upper loop.',
+    category: 'letter',
+  },
+  {
+    id: 'LETTER_Q',
+    label: 'Letter Q',
+    description: 'Uppercase Q ring with a bottom-right diagonal tail.',
+    category: 'letter',
+  },
+  {
+    id: 'LETTER_R',
+    label: 'Letter R',
+    description: 'Uppercase R with upper loop and bottom-right leg.',
+    category: 'letter',
+  },
+  {
+    id: 'LETTER_S',
+    label: 'Letter S',
+    description: 'Uppercase S winding from top-right through center to bottom-left.',
+    category: 'letter',
+  },
+  {
+    id: 'T_SHAPE',
+    label: 'Letter T',
+    description: 'Uppercase T with top row and middle column.',
+    category: 'letter',
+  },
+  {
+    id: 'LETTER_U',
+    label: 'Letter U',
+    description: 'Uppercase U with left column, bottom row, and right column.',
+    category: 'letter',
+  },
+  {
+    id: 'V_SHAPE',
+    label: 'Letter V',
+    description: 'Uppercase V converging from top corners down to bottom center.',
+    category: 'letter',
+  },
+  {
+    id: 'LETTER_W',
+    label: 'Letter W',
+    description: 'Uppercase W with outer columns and bottom center peak.',
+    category: 'letter',
+  },
+  {
+    id: 'X_PATTERN',
+    label: 'Letter X',
+    description: 'Uppercase X across both main diagonals intersecting at center.',
+    category: 'letter',
+  },
+  {
+    id: 'LETTER_Y',
+    label: 'Letter Y',
+    description: 'Uppercase Y with top V arms meeting a lower center stem.',
+    category: 'letter',
+  },
+  {
+    id: 'LETTER_Z',
+    label: 'Letter Z',
+    description: 'Uppercase Z with top row, bottom row, and counter diagonal.',
+    category: 'letter',
+  },
+  // Numbers 1 - 0
+  {
+    id: 'NUMBER_1',
+    label: 'Number 1',
+    description: 'Numeral 1 with top flag, center stem, and base bar.',
+    category: 'number',
+  },
+  {
+    id: 'NUMBER_2',
+    label: 'Number 2',
+    description: 'Numeral 2 with curved top arch, diagonal stroke, and bottom bar.',
+    category: 'number',
+  },
+  {
+    id: 'NUMBER_3',
+    label: 'Number 3',
+    description: 'Numeral 3 with three horizontal bars joined along the right edge.',
+    category: 'number',
+  },
+  {
+    id: 'NUMBER_4',
+    label: 'Number 4',
+    description: 'Numeral 4 with upper forks, crossbar, and right vertical stem.',
+    category: 'number',
+  },
+  {
+    id: 'NUMBER_5',
+    label: 'Number 5',
+    description: 'Numeral 5 with top bar, upper-left stem, middle curve, and base.',
+    category: 'number',
+  },
+  {
+    id: 'NUMBER_6',
+    label: 'Number 6',
+    description: 'Numeral 6 with top hook, left spine, and enclosed lower loop.',
+    category: 'number',
+  },
+  {
+    id: 'NUMBER_7',
+    label: 'Number 7',
+    description: 'Numeral 7 with full top row and angled downward stroke.',
+    category: 'number',
+  },
+  {
+    id: 'NUMBER_8',
+    label: 'Number 8',
+    description: 'Numeral 8 forming stacked upper and lower rings.',
+    category: 'number',
+  },
+  {
+    id: 'NUMBER_9',
+    label: 'Number 9',
+    description: 'Numeral 9 with enclosed upper loop and curved right tail.',
+    category: 'number',
+  },
+  {
+    id: 'NUMBER_0',
+    label: 'Number 0',
+    description: 'Numeral 0 oval ring with a diagonal zero slash through center.',
+    category: 'number',
   },
 ];
 
@@ -293,6 +510,10 @@ interface TargetMask {
   mask: boolean[][];
 }
 
+function maskFromRows(rows: [string, string, string, string, string]): boolean[][] {
+  return rows.map((row) => Array.from(row, (ch) => ch === '#'));
+}
+
 export function getWinningTargets(
   pattern: PatternType,
   customPatternMask: boolean[][]
@@ -327,35 +548,228 @@ export function getWinningTargets(
   };
 
   switch (pattern) {
-    case 'LETTER_U': {
-      const mask = createEmptyBooleanGrid(false);
-      for (let i = 0; i < 5; i++) {
-        mask[i][0] = true;
-        mask[i][4] = true;
-        mask[4][i] = true;
-      }
-      targets.push({ name: 'Letter U', mask });
+    case 'LETTER_A':
+      targets.push({
+        name: 'Letter A',
+        mask: maskFromRows(['.###.', '#...#', '#####', '#...#', '#...#']),
+      });
       break;
-    }
-    case 'LETTER_N': {
-      const mask = createEmptyBooleanGrid(false);
-      for (let i = 0; i < 5; i++) {
-        mask[i][0] = true;
-        mask[i][i] = true;
-        mask[i][4] = true;
-      }
-      targets.push({ name: 'Letter N', mask });
+    case 'LETTER_B':
+      targets.push({
+        name: 'Letter B',
+        mask: maskFromRows(['####.', '#...#', '####.', '#...#', '####.']),
+      });
       break;
-    }
-    case 'PLUS_SIGN': {
-      const mask = createEmptyBooleanGrid(false);
-      for (let i = 0; i < 5; i++) {
-        mask[2][i] = true;
-        mask[i][2] = true;
-      }
-      targets.push({ name: 'Plus Sign', mask });
+    case 'C_SHAPE':
+      targets.push({
+        name: 'Letter C',
+        mask: maskFromRows(['#####', '#....', '#....', '#....', '#####']),
+      });
       break;
-    }
+    case 'LETTER_D':
+      targets.push({
+        name: 'Letter D',
+        mask: maskFromRows(['####.', '#...#', '#...#', '#...#', '####.']),
+      });
+      break;
+    case 'LETTER_E':
+      targets.push({
+        name: 'Letter E',
+        mask: maskFromRows(['#####', '#....', '####.', '#....', '#####']),
+      });
+      break;
+    case 'LETTER_F':
+      targets.push({
+        name: 'Letter F',
+        mask: maskFromRows(['#####', '#....', '####.', '#....', '#....']),
+      });
+      break;
+    case 'LETTER_G':
+      targets.push({
+        name: 'Letter G',
+        mask: maskFromRows(['#####', '#....', '#.###', '#...#', '#####']),
+      });
+      break;
+    case 'LETTER_H':
+      targets.push({
+        name: 'Letter H',
+        mask: maskFromRows(['#...#', '#...#', '#####', '#...#', '#...#']),
+      });
+      break;
+    case 'LETTER_I':
+      targets.push({
+        name: 'Letter I',
+        mask: maskFromRows(['#####', '..#..', '..#..', '..#..', '#####']),
+      });
+      break;
+    case 'LETTER_J':
+      targets.push({
+        name: 'Letter J',
+        mask: maskFromRows(['..###', '....#', '....#', '#...#', '.###.']),
+      });
+      break;
+    case 'LETTER_K':
+      targets.push({
+        name: 'Letter K',
+        mask: maskFromRows(['#...#', '#..#.', '###..', '#..#.', '#...#']),
+      });
+      break;
+    case 'LETTER_L':
+      targets.push({
+        name: 'Letter L',
+        mask: maskFromRows(['#....', '#....', '#....', '#....', '#####']),
+      });
+      break;
+    case 'LETTER_M':
+      targets.push({
+        name: 'Letter M',
+        mask: maskFromRows(['#...#', '##.##', '#.#.#', '#...#', '#...#']),
+      });
+      break;
+    case 'LETTER_N':
+      targets.push({
+        name: 'Letter N',
+        mask: maskFromRows(['#...#', '##..#', '#.#.#', '#..##', '#...#']),
+      });
+      break;
+    case 'LETTER_O':
+      targets.push({
+        name: 'Letter O',
+        mask: maskFromRows(['.###.', '#...#', '#...#', '#...#', '.###.']),
+      });
+      break;
+    case 'LETTER_P':
+      targets.push({
+        name: 'Letter P',
+        mask: maskFromRows(['####.', '#...#', '####.', '#....', '#....']),
+      });
+      break;
+    case 'LETTER_Q':
+      targets.push({
+        name: 'Letter Q',
+        mask: maskFromRows(['.###.', '#...#', '#...#', '#..#.', '.##.#']),
+      });
+      break;
+    case 'LETTER_R':
+      targets.push({
+        name: 'Letter R',
+        mask: maskFromRows(['####.', '#...#', '####.', '#..#.', '#...#']),
+      });
+      break;
+    case 'LETTER_S':
+      targets.push({
+        name: 'Letter S',
+        mask: maskFromRows(['.####', '#....', '.###.', '....#', '####.']),
+      });
+      break;
+    case 'T_SHAPE':
+      targets.push({
+        name: 'Letter T',
+        mask: maskFromRows(['#####', '..#..', '..#..', '..#..', '..#..']),
+      });
+      break;
+    case 'LETTER_U':
+      targets.push({
+        name: 'Letter U',
+        mask: maskFromRows(['#...#', '#...#', '#...#', '#...#', '#####']),
+      });
+      break;
+    case 'V_SHAPE':
+      targets.push({
+        name: 'Letter V',
+        mask: maskFromRows(['#...#', '#...#', '.#.#.', '.#.#.', '..#..']),
+      });
+      break;
+    case 'LETTER_W':
+      targets.push({
+        name: 'Letter W',
+        mask: maskFromRows(['#...#', '#...#', '#.#.#', '##.##', '#...#']),
+      });
+      break;
+    case 'X_PATTERN':
+      targets.push({
+        name: 'Letter X',
+        mask: maskFromRows(['#...#', '.#.#.', '..#..', '.#.#.', '#...#']),
+      });
+      break;
+    case 'LETTER_Y':
+      targets.push({
+        name: 'Letter Y',
+        mask: maskFromRows(['#...#', '.#.#.', '..#..', '..#..', '..#..']),
+      });
+      break;
+    case 'LETTER_Z':
+      targets.push({
+        name: 'Letter Z',
+        mask: maskFromRows(['#####', '...#.', '..#..', '.#...', '#####']),
+      });
+      break;
+    case 'NUMBER_1':
+      targets.push({
+        name: 'Number 1',
+        mask: maskFromRows(['..#..', '.##..', '..#..', '..#..', '#####']),
+      });
+      break;
+    case 'NUMBER_2':
+      targets.push({
+        name: 'Number 2',
+        mask: maskFromRows(['.###.', '#...#', '..##.', '.#...', '#####']),
+      });
+      break;
+    case 'NUMBER_3':
+      targets.push({
+        name: 'Number 3',
+        mask: maskFromRows(['####.', '....#', '.###.', '....#', '####.']),
+      });
+      break;
+    case 'NUMBER_4':
+      targets.push({
+        name: 'Number 4',
+        mask: maskFromRows(['#...#', '#...#', '#####', '....#', '....#']),
+      });
+      break;
+    case 'NUMBER_5':
+      targets.push({
+        name: 'Number 5',
+        mask: maskFromRows(['#####', '#....', '####.', '....#', '####.']),
+      });
+      break;
+    case 'NUMBER_6':
+      targets.push({
+        name: 'Number 6',
+        mask: maskFromRows(['.####', '#....', '####.', '#...#', '.###.']),
+      });
+      break;
+    case 'NUMBER_7':
+      targets.push({
+        name: 'Number 7',
+        mask: maskFromRows(['#####', '....#', '...#.', '..#..', '..#..']),
+      });
+      break;
+    case 'NUMBER_8':
+      targets.push({
+        name: 'Number 8',
+        mask: maskFromRows(['.###.', '#...#', '.###.', '#...#', '.###.']),
+      });
+      break;
+    case 'NUMBER_9':
+      targets.push({
+        name: 'Number 9',
+        mask: maskFromRows(['.###.', '#...#', '.####', '....#', '####.']),
+      });
+      break;
+    case 'NUMBER_0':
+      targets.push({
+        name: 'Number 0',
+        mask: maskFromRows(['.###.', '#..##', '#.#.#', '##..#', '.###.']),
+      });
+      break;
+    case 'PLUS_SIGN':
+      targets.push({
+        name: 'Plus Sign',
+        mask: maskFromRows(['..#..', '..#..', '#####', '..#..', '..#..']),
+      });
+      break;
     case 'ANY_LINE':
       addRows();
       addCols();
@@ -367,134 +781,51 @@ export function getWinningTargets(
     case 'COLUMN_ONLY':
       addCols();
       break;
-    case 'FOUR_CORNERS': {
-      const mask = createEmptyBooleanGrid(false);
-      mask[0][0] = true;
-      mask[0][4] = true;
-      mask[4][0] = true;
-      mask[4][4] = true;
-      targets.push({ name: 'Four Corners', mask });
+    case 'FOUR_CORNERS':
+      targets.push({
+        name: 'Four Corners',
+        mask: maskFromRows(['#...#', '.....', '.....', '.....', '#...#']),
+      });
       break;
-    }
-    case 'X_PATTERN': {
-      const mask = createEmptyBooleanGrid(false);
-      for (let i = 0; i < 5; i++) {
-        mask[i][i] = true;
-        mask[i][4 - i] = true;
-      }
-      targets.push({ name: 'Letter X', mask });
+    case 'OUTER_FRAME':
+      targets.push({
+        name: 'Outer Frame',
+        mask: maskFromRows(['#####', '#...#', '#...#', '#...#', '#####']),
+      });
       break;
-    }
-    case 'OUTER_FRAME': {
-      const mask = createEmptyBooleanGrid(false);
-      for (let i = 0; i < 5; i++) {
-        mask[0][i] = true;
-        mask[4][i] = true;
-        mask[i][0] = true;
-        mask[i][4] = true;
-      }
-      targets.push({ name: 'Outer Frame', mask });
-      break;
-    }
-    case 'BLACKOUT': {
+    case 'BLACKOUT':
       targets.push({ name: 'Blackout', mask: createEmptyBooleanGrid(true) });
       break;
-    }
     case 'CUSTOM': {
       const hasAny = customPatternMask.some((row) => row.some(Boolean));
       const mask = hasAny ? customPatternMask : createDefaultCustomPattern();
       targets.push({ name: 'Custom Grid', mask });
       break;
     }
-    case 'DIAMOND': {
-      const mask = createEmptyBooleanGrid(false);
-      mask[0][2] = true;
-      mask[1][1] = true;
-      mask[1][3] = true;
-      mask[2][0] = true;
-      mask[2][4] = true;
-      mask[3][1] = true;
-      mask[3][3] = true;
-      mask[4][2] = true;
-      targets.push({ name: 'Diamond', mask });
+    case 'DIAMOND':
+      targets.push({
+        name: 'Diamond',
+        mask: maskFromRows(['..#..', '.#.#.', '#...#', '.#.#.', '..#..']),
+      });
       break;
-    }
-    case 'LETTER_H': {
-      const mask = createEmptyBooleanGrid(false);
-      for (let i = 0; i < 5; i++) {
-        mask[i][0] = true;
-        mask[i][4] = true;
-        mask[2][i] = true;
-      }
-      targets.push({ name: 'Letter H', mask });
+    case 'POSTAGE_STAMP':
+      targets.push({
+        name: 'Postage Stamp',
+        mask: maskFromRows(['...##', '...##', '.....', '.....', '.....']),
+      });
       break;
-    }
-    case 'LETTER_Z': {
-      const mask = createEmptyBooleanGrid(false);
-      for (let c = 0; c < 5; c++) {
-        mask[0][c] = true;
-        mask[4][c] = true;
-      }
-      for (let i = 0; i < 5; i++) {
-        mask[i][4 - i] = true;
-      }
-      targets.push({ name: 'Letter Z', mask });
+    case 'SMALL_SQUARE':
+      targets.push({
+        name: 'Inner Square',
+        mask: maskFromRows(['.....', '.###.', '.###.', '.###.', '.....']),
+      });
       break;
-    }
-    case 'POSTAGE_STAMP': {
-      const mask = createEmptyBooleanGrid(false);
-      mask[0][3] = true;
-      mask[0][4] = true;
-      mask[1][3] = true;
-      mask[1][4] = true;
-      targets.push({ name: 'Postage Stamp', mask });
+    case 'BLOCK_OF_FOUR':
+      targets.push({
+        name: 'Block of Four',
+        mask: maskFromRows(['##...', '##...', '.....', '.....', '.....']),
+      });
       break;
-    }
-    case 'SMALL_SQUARE': {
-      const mask = createEmptyBooleanGrid(false);
-      for (let r = 1; r <= 3; r++) {
-        for (let c = 1; c <= 3; c++) {
-          mask[r][c] = true;
-        }
-      }
-      targets.push({ name: 'Inner Square', mask });
-      break;
-    }
-    case 'BLOCK_OF_FOUR': {
-      const mask = createEmptyBooleanGrid(false);
-      mask[0][0] = true;
-      mask[0][1] = true;
-      mask[1][0] = true;
-      mask[1][1] = true;
-      targets.push({ name: 'Block of Four', mask });
-      break;
-    }
-    case 'T_SHAPE': {
-      const mask = createEmptyBooleanGrid(false);
-      for (let c = 0; c < 5; c++) mask[0][c] = true;
-      for (let r = 0; r < 5; r++) mask[r][2] = true;
-      targets.push({ name: 'Letter T', mask });
-      break;
-    }
-    case 'V_SHAPE': {
-      const mask = createEmptyBooleanGrid(false);
-      mask[0][0] = true; mask[1][1] = true; mask[2][2] = true; mask[3][3] = true; mask[4][4] = true;
-      mask[0][4] = true; mask[1][3] = true;
-      targets.push({ name: 'Letter V', mask });
-      break;
-    }
-    case 'C_SHAPE': {
-      const mask = createEmptyBooleanGrid(false);
-      for (let c = 0; c < 5; c++) {
-        mask[0][c] = true;
-        mask[4][c] = true;
-      }
-      for (let r = 0; r < 5; r++) {
-        mask[r][0] = true;
-      }
-      targets.push({ name: 'Letter C', mask });
-      break;
-    }
   }
 
   return targets;

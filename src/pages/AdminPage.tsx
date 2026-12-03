@@ -134,6 +134,33 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [importingPdf, setImportingPdf] = useState(false);
   const [pdfImportFeedback, setPdfImportFeedback] = useState<string | null>(null);
   const [showCardStudio, setShowCardStudio] = useState(false);
+  const [confirmClearCards, setConfirmClearCards] = useState(false);
+  const [clearingCards, setClearingCards] = useState(false);
+
+  const activePatternMeta = useMemo(
+    () => PATTERN_OPTIONS.find((p) => p.id === gameState.pattern) ?? PATTERN_OPTIONS[0],
+    [gameState.pattern]
+  );
+  const [patternTab, setPatternTab] = useState<'classic' | 'letter' | 'number'>(
+    activePatternMeta.category
+  );
+
+  useEffect(() => {
+    setPatternTab(activePatternMeta.category);
+  }, [activePatternMeta.category]);
+
+  const classicPatterns = useMemo(
+    () => PATTERN_OPTIONS.filter((opt) => opt.category === 'classic'),
+    []
+  );
+  const letterPatterns = useMemo(
+    () => PATTERN_OPTIONS.filter((opt) => opt.category === 'letter'),
+    []
+  );
+  const numberPatterns = useMemo(
+    () => PATTERN_OPTIONS.filter((opt) => opt.category === 'number'),
+    []
+  );
 
   useEffect(() => {
     setTitleDraft(gameState.roundTitle);
@@ -247,6 +274,20 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       row.map((val, cIdx) => (rIdx === r && cIdx === c ? !val : val))
     );
     await onUpdateSettings({ pattern: 'CUSTOM', customPatternMask: nextMask });
+  };
+
+  const handleClearAllCards = async () => {
+    setActionError(null);
+    setClearingCards(true);
+    try {
+      await onClearCards();
+      setConfirmClearCards(false);
+      setPdfImportFeedback('All registered cards were deleted from the hall database.');
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Unable to delete registered cards.');
+    } finally {
+      setClearingCards(false);
+    }
   };
 
   const handleNewCardCellChange = (r: number, c: number, raw: string) => {
@@ -562,53 +603,192 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 
         {/* Right: Winning Pattern Selector */}
         <section className="rounded-xl border border-[#E4E4E0] bg-white p-5 xl:col-span-5">
-          <div>
-            <h2 className="font-display text-lg font-bold text-[#141923]">
-              Winning Pattern
-            </h2>
-            <p className="mt-0.5 text-xs text-[#5C6470]">
-              Select the active rule used to evaluate Winners, 1 Away, and 3 to Go cards.
-            </p>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="font-display text-lg font-bold text-[#141923]">
+                Winning Pattern
+              </h2>
+              <p className="mt-0.5 text-xs text-[#5C6470]">
+                Select the active rule used to evaluate Winners, 1 Away, and 3 to Go cards.
+              </p>
+            </div>
           </div>
 
-          <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-            {PATTERN_OPTIONS.map((opt) => {
-              const active = gameState.pattern === opt.id;
-              const miniMask = getPatternPreviewMask(opt.id, gameState.customPatternMask);
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => void onUpdateSettings({ pattern: opt.id })}
-                  className={`flex items-center gap-3 rounded-lg border px-3.5 py-2.5 text-left transition-colors cursor-pointer ${
-                    active
-                      ? 'border-[#115E35] bg-[#F2FBF6]'
-                      : 'border-[#E4E4E0] bg-white hover:border-[#B8B8B0] hover:bg-[#FAFAF8]'
-                  }`}
-                >
-                  <div className="grid shrink-0 grid-cols-5 gap-[2px]" aria-hidden="true">
-                    {miniMask.map((row, rIdx) =>
-                      row.map((cellActive, cIdx) => (
-                        <span
-                          key={`${rIdx}-${cIdx}`}
-                          className={`h-1.5 w-1.5 rounded-[1px] ${
-                            cellActive ? 'bg-[#115E35]' : 'bg-[#E4E4E0]'
-                          }`}
-                        />
-                      ))
-                    )}
-                  </div>
-                  <span
-                    className={`text-xs font-semibold truncate ${
-                      active ? 'text-[#115E35]' : 'text-[#141923]'
+          {/* Active Pattern Summary */}
+          <div className="mt-3 flex items-center gap-3 rounded-lg border border-[#115E35]/25 bg-[#F2FBF6] px-3 py-2">
+            <PatternMiniGrid
+              mask={getPatternPreviewMask(gameState.pattern, gameState.customPatternMask)}
+              size="sm"
+            />
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-bold text-[#115E35] truncate">
+                Active: {activePatternMeta.label}
+              </p>
+              <p className="text-[11px] text-[#5C6470] truncate">
+                {activePatternMeta.description}
+              </p>
+            </div>
+          </div>
+
+          {/* Category Tabs */}
+          <div className="mt-3 grid grid-cols-3 gap-1.5 rounded-lg bg-[#F3F3EF] p-1">
+            <button
+              type="button"
+              onClick={() => setPatternTab('classic')}
+              className={`rounded-md px-2 py-1.5 text-[11px] sm:text-xs font-semibold transition-colors cursor-pointer ${
+                patternTab === 'classic'
+                  ? 'bg-white text-[#141923] shadow-xs'
+                  : 'text-[#5C6470] hover:text-[#141923]'
+              }`}
+            >
+              Classic ({classicPatterns.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setPatternTab('letter')}
+              className={`rounded-md px-2 py-1.5 text-[11px] sm:text-xs font-semibold transition-colors cursor-pointer ${
+                patternTab === 'letter'
+                  ? 'bg-white text-[#141923] shadow-xs'
+                  : 'text-[#5C6470] hover:text-[#141923]'
+              }`}
+            >
+              Letters A–Z ({letterPatterns.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setPatternTab('number')}
+              className={`rounded-md px-2 py-1.5 text-[11px] sm:text-xs font-semibold transition-colors cursor-pointer ${
+                patternTab === 'number'
+                  ? 'bg-white text-[#141923] shadow-xs'
+                  : 'text-[#5C6470] hover:text-[#141923]'
+              }`}
+            >
+              Numbers 1–0 ({numberPatterns.length})
+            </button>
+          </div>
+
+          {patternTab === 'classic' ? (
+            <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {classicPatterns.map((opt) => {
+                const active = gameState.pattern === opt.id;
+                const miniMask = getPatternPreviewMask(opt.id, gameState.customPatternMask);
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => void onUpdateSettings({ pattern: opt.id })}
+                    className={`flex items-center gap-3 rounded-lg border px-3 py-2 text-left transition-colors cursor-pointer ${
+                      active
+                        ? 'border-[#115E35] bg-[#F2FBF6]'
+                        : 'border-[#E4E4E0] bg-white hover:border-[#B8B8B0] hover:bg-[#FAFAF8]'
                     }`}
                   >
-                    {opt.label}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+                    <div className="grid shrink-0 grid-cols-5 gap-[2px]" aria-hidden="true">
+                      {miniMask.map((row, rIdx) =>
+                        row.map((cellActive, cIdx) => (
+                          <span
+                            key={`${rIdx}-${cIdx}`}
+                            className={`h-1.5 w-1.5 rounded-[1px] ${
+                              cellActive ? 'bg-[#115E35]' : 'bg-[#E4E4E0]'
+                            }`}
+                          />
+                        ))
+                      )}
+                    </div>
+                    <span
+                      className={`text-xs font-semibold truncate ${
+                        active ? 'text-[#115E35]' : 'text-[#141923]'
+                      }`}
+                    >
+                      {opt.label}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : patternTab === 'letter' ? (
+            <div className="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-4">
+              {letterPatterns.map((opt) => {
+                const active = gameState.pattern === opt.id;
+                const miniMask = getPatternPreviewMask(opt.id, gameState.customPatternMask);
+                const shortLetter = opt.label.replace(/^Letter\s+/, '');
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    title={opt.description}
+                    onClick={() => void onUpdateSettings({ pattern: opt.id })}
+                    className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-left transition-colors cursor-pointer ${
+                      active
+                        ? 'border-[#115E35] bg-[#F2FBF6]'
+                        : 'border-[#E4E4E0] bg-white hover:border-[#B8B8B0] hover:bg-[#FAFAF8]'
+                    }`}
+                  >
+                    <div className="grid shrink-0 grid-cols-5 gap-[1.5px]" aria-hidden="true">
+                      {miniMask.map((row, rIdx) =>
+                        row.map((cellActive, cIdx) => (
+                          <span
+                            key={`${rIdx}-${cIdx}`}
+                            className={`h-1.5 w-1.5 rounded-[1px] ${
+                              cellActive ? 'bg-[#115E35]' : 'bg-[#E4E4E0]'
+                            }`}
+                          />
+                        ))
+                      )}
+                    </div>
+                    <span
+                      className={`font-display text-sm font-bold ${
+                        active ? 'text-[#115E35]' : 'text-[#141923]'
+                      }`}
+                    >
+                      {shortLetter}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-5">
+              {numberPatterns.map((opt) => {
+                const active = gameState.pattern === opt.id;
+                const miniMask = getPatternPreviewMask(opt.id, gameState.customPatternMask);
+                const shortDigit = opt.label.replace(/^Number\s+/, '');
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    title={opt.description}
+                    onClick={() => void onUpdateSettings({ pattern: opt.id })}
+                    className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2.5 text-left transition-colors cursor-pointer ${
+                      active
+                        ? 'border-[#115E35] bg-[#F2FBF6]'
+                        : 'border-[#E4E4E0] bg-white hover:border-[#B8B8B0] hover:bg-[#FAFAF8]'
+                    }`}
+                  >
+                    <div className="grid shrink-0 grid-cols-5 gap-[1.5px]" aria-hidden="true">
+                      {miniMask.map((row, rIdx) =>
+                        row.map((cellActive, cIdx) => (
+                          <span
+                            key={`${rIdx}-${cIdx}`}
+                            className={`h-1.5 w-1.5 rounded-[1px] ${
+                              cellActive ? 'bg-[#115E35]' : 'bg-[#E4E4E0]'
+                            }`}
+                          />
+                        ))
+                      )}
+                    </div>
+                    <span
+                      className={`font-mono text-sm font-bold ${
+                        active ? 'text-[#115E35]' : 'text-[#141923]'
+                      }`}
+                    >
+                      {shortDigit}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           {gameState.pattern === 'CUSTOM' && (
             <div className="mt-4 rounded-lg border border-[#E4E4E0] bg-[#FAFAF8] p-4">
@@ -805,15 +985,37 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   onChange={(e) => void handlePdfUpload(e)}
                   className="hidden"
                 />
-                <button
-                  type="button"
-                  onClick={() => void onClearCards()}
-                  disabled={gameState.cards.length === 0}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#DC2626]/35 bg-[#FEF2F2] px-3 py-1.5 text-xs font-semibold text-[#DC2626] hover:bg-[#FEE2E2] disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  Delete All
-                </button>
+                {confirmClearCards ? (
+                  <div className="inline-flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={clearingCards}
+                      onClick={() => void handleClearAllCards()}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#DC2626] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#B91C1C] disabled:opacity-55 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      {clearingCards ? 'Deleting All...' : `Confirm Delete (${gameState.cards.length})`}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={clearingCards}
+                      onClick={() => setConfirmClearCards(false)}
+                      className="rounded-lg border border-[#D8D8D2] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#5C6470] hover:text-[#141923] disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearCards(true)}
+                    disabled={gameState.cards.length === 0 || clearingCards}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#DC2626]/35 bg-[#FEF2F2] px-3 py-1.5 text-xs font-semibold text-[#DC2626] hover:bg-[#FEE2E2] disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Delete All
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => void onGenerateCards(5)}

@@ -161,6 +161,7 @@ export function useBingoGame() {
 
   const seedingRef = useRef(false);
   const gameDocExistsRef = useRef<boolean | null>(null);
+  const cardsLoadedRef = useRef<BingoCardRecord[] | null>(null);
   const justSignedInRef = useRef(false);
   const localLogoutRef = useRef(false);
 
@@ -403,6 +404,9 @@ export function useBingoGame() {
           const data = snapshot.data();
           gameDocExistsRef.current = true;
           setGameDocExists(true);
+          if (cardsLoadedRef.current !== null) {
+            setCards(cardsLoadedRef.current);
+          }
           setGameMeta({
             roundNumber: typeof data.roundNumber === 'number' ? data.roundNumber : 1,
             roundTitle:
@@ -421,6 +425,9 @@ export function useBingoGame() {
         } else {
           gameDocExistsRef.current = false;
           setGameDocExists(false);
+          if (cardsLoadedRef.current === null || cardsLoadedRef.current.length === 0) {
+            setCards(INITIAL_CARDS);
+          }
           setGameMeta(FALLBACK_GAME_META);
         }
         setLoading(false);
@@ -437,10 +444,6 @@ export function useBingoGame() {
     const unsubCards = onSnapshot(
       cardsQuery,
       (snapshot) => {
-        if (snapshot.empty && gameDocExistsRef.current !== true) {
-          setCards(INITIAL_CARDS);
-          return;
-        }
         const loaded: BingoCardRecord[] = snapshot.docs.map((d) => {
           const data = d.data();
           return {
@@ -451,7 +454,12 @@ export function useBingoGame() {
           };
         });
         loaded.sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
-        setCards(loaded.length > 0 || gameDocExistsRef.current === true ? loaded : INITIAL_CARDS);
+        cardsLoadedRef.current = loaded;
+        if (loaded.length === 0 && gameDocExistsRef.current === false) {
+          setCards(INITIAL_CARDS);
+        } else {
+          setCards(loaded);
+        }
       },
       (err) => {
         setError(getFriendlyFirestoreError(err));
@@ -1104,25 +1112,49 @@ export function useBingoGame() {
 
   const clearClaims = useCallback(async (): Promise<void> => {
     if (claims.length === 0) return;
-    const batch = writeBatch(db);
-    for (const c of claims) {
-      batch.delete(doc(db, 'claims', c.id));
-    }
+    const batchSize = 400;
     try {
-      await batch.commit();
+      for (let i = 0; i < claims.length; i += batchSize) {
+        const chunk = claims.slice(i, i + batchSize);
+        const batch = writeBatch(db);
+        for (const c of chunk) {
+          batch.delete(doc(db, 'claims', c.id));
+        }
+        await batch.commit();
+      }
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, 'claims');
     }
   }, [claims]);
 
   const clearCards = useCallback(async (): Promise<void> => {
-    if (cards.length === 0) return;
-    const batch = writeBatch(db);
-    for (const c of cards) {
-      batch.delete(doc(db, 'cards', c.id));
-    }
+    let targetIds: string[] = cards.map((c) => c.id);
     try {
-      await batch.commit();
+      const snap = await getDocs(
+        query(collection(db, 'cards'), where('gameId', '==', GAME_DOC_ID))
+      );
+      if (!snap.empty) {
+        const idSet = new Set<string>(targetIds);
+        for (const d of snap.docs) {
+          idSet.add(d.id);
+        }
+        targetIds = Array.from(idSet);
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, 'cards');
+    }
+
+    if (targetIds.length === 0) return;
+    const batchSize = 400;
+    try {
+      for (let i = 0; i < targetIds.length; i += batchSize) {
+        const chunk = targetIds.slice(i, i + batchSize);
+        const batch = writeBatch(db);
+        for (const id of chunk) {
+          batch.delete(doc(db, 'cards', id));
+        }
+        await batch.commit();
+      }
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, 'cards');
     }
