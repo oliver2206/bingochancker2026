@@ -50,6 +50,22 @@ class UnauthorizedError extends Error {
   }
 }
 
+async function parseResponseBody(res: Response): Promise<{ json: Record<string, unknown> | null; rawText: string }> {
+  const rawText = await res.text();
+  if (!rawText) {
+    return { json: null, rawText: '' };
+  }
+  try {
+    const parsed = JSON.parse(rawText) as unknown;
+    if (parsed && typeof parsed === 'object') {
+      return { json: parsed as Record<string, unknown>, rawText };
+    }
+    return { json: null, rawText };
+  } catch {
+    return { json: null, rawText };
+  }
+}
+
 async function apiRequest<T>(
   method: 'GET' | 'POST' | 'DELETE',
   url: string,
@@ -63,21 +79,41 @@ async function apiRequest<T>(
     headers.Authorization = `Bearer ${options.token}`;
   }
 
-  const res = await fetch(url, {
+  let res = await fetch(url, {
     method,
     headers,
     body: options?.body !== undefined ? JSON.stringify(options.body) : undefined,
   });
 
-  const data = await res.json();
+  let { json } = await parseResponseBody(res);
+
+  // Retry once if a restarting proxy returned a transient non-JSON 404/502/503 response
+  if (!json && (res.status === 404 || res.status === 502 || res.status === 503)) {
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    res = await fetch(url, {
+      method,
+      headers,
+      body: options?.body !== undefined ? JSON.stringify(options.body) : undefined,
+    });
+    const retryParsed = await parseResponseBody(res);
+    json = retryParsed.json;
+  }
+
+  if (!json) {
+    throw new Error(
+      `Server API is temporarily unavailable (HTTP ${res.status}). Please refresh the page and try again.`
+    );
+  }
+
   if (!res.ok) {
-    const message = typeof data?.error === 'string' ? data.error : 'Request failed';
+    const message = typeof json.error === 'string' ? json.error : 'Request failed';
     if (res.status === 401) {
       throw new UnauthorizedError(message);
     }
     throw new Error(message);
   }
-  return data as T;
+
+  return json as unknown as T;
 }
 
 export function useBingoGame() {
@@ -101,12 +137,8 @@ export function useBingoGame() {
   useEffect(() => {
     let active = true;
 
-    fetch('/api/state')
-      .then((res) => {
-        if (!res.ok) throw new Error('Failed to load bingo session');
-        return res.json();
-      })
-      .then((data: BingoGameState) => {
+    apiRequest<BingoGameState>('GET', '/api/state')
+      .then((data) => {
         if (active) {
           setGameState(data);
           setLoading(false);
@@ -120,32 +152,29 @@ export function useBingoGame() {
         }
       });
 
-    fetch('/api/auth/status')
-      .then((res) => res.json())
-      .then(
-        (data: {
-          configured: boolean;
-          authenticated: boolean;
-          mode: AuthMode;
-          username?: string | null;
-          emailDeliveryConfigured?: boolean;
-          hasRecoveryEmail?: boolean;
-          maskedRecoveryEmail?: string | null;
-        }) => {
-          if (active) {
-            setAuthState({
-              configured: Boolean(data.configured),
-              authenticated: Boolean(data.authenticated),
-              mode: data.mode || 'setup',
-              username: data.username ?? null,
-              emailDeliveryConfigured: Boolean(data.emailDeliveryConfigured),
-              hasRecoveryEmail: Boolean(data.hasRecoveryEmail),
-              maskedRecoveryEmail: data.maskedRecoveryEmail ?? null,
-              loading: false,
-            });
-          }
+    apiRequest<{
+      configured: boolean;
+      authenticated: boolean;
+      mode: AuthMode;
+      username?: string | null;
+      emailDeliveryConfigured?: boolean;
+      hasRecoveryEmail?: boolean;
+      maskedRecoveryEmail?: string | null;
+    }>('GET', '/api/auth/status')
+      .then((data) => {
+        if (active) {
+          setAuthState({
+            configured: Boolean(data.configured),
+            authenticated: Boolean(data.authenticated),
+            mode: data.mode || 'setup',
+            username: data.username ?? null,
+            emailDeliveryConfigured: Boolean(data.emailDeliveryConfigured),
+            hasRecoveryEmail: Boolean(data.hasRecoveryEmail),
+            maskedRecoveryEmail: data.maskedRecoveryEmail ?? null,
+            loading: false,
+          });
         }
-      )
+      })
       .catch(() => {
         if (active) {
           setAuthState((prev) => ({ ...prev, loading: false }));
