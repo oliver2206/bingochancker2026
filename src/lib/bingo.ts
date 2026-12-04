@@ -1054,6 +1054,73 @@ export interface FastCardStanding {
   totalMatchedCount: number;
 }
 
+export interface CompiledCardBuffer {
+  count: number;
+  flatNumbers: Uint8Array;
+  hasFreeCenter: Uint8Array;
+  searchKeys: string[];
+  cardHeadings: string[];
+}
+
+export interface HallEvaluationSnapshot {
+  count: number;
+  matchedBitmasks: Int32Array;
+  winningBitmasks: Int32Array;
+  closestRemaining: Uint8Array;
+  totalMatchedCount: Uint8Array;
+  isBingoFlags: Uint8Array;
+  rankedIndices: Int32Array;
+  winnersCount: number;
+  oneAwayCount: number;
+  threeToGoCount: number;
+}
+
+function formatCompiledCardHeading(cardId: string, displayIndex: number): string {
+  const match = /^CARD-(\d+)$/i.exec(cardId);
+  if (match) {
+    return `Card #${match[1].padStart(4, '0')}`;
+  }
+  return `Card #${String(displayIndex).padStart(4, '0')}`;
+}
+
+export function compileCardBuffer(cards: BingoCardRecord[]): CompiledCardBuffer {
+  const count = cards.length;
+  const flatNumbers = new Uint8Array(count * 25);
+  const hasFreeCenter = new Uint8Array(count);
+  const searchKeys = new Array<string>(count);
+  const cardHeadings = new Array<string>(count);
+
+  for (let i = 0; i < count; i++) {
+    const card = cards[i];
+    const base = i * 25;
+    const grid = card.grid;
+
+    for (let r = 0; r < 5; r++) {
+      const row = grid[r];
+      const rowOffset = base + r * 5;
+      for (let c = 0; c < 5; c++) {
+        const val = row?.[c] ?? null;
+        if (val !== null && val >= 1 && val <= 75) {
+          flatNumbers[rowOffset + c] = val;
+        }
+      }
+    }
+
+    hasFreeCenter[i] = grid[2]?.[2] === null ? 1 : 0;
+    const displayNum = i + 1;
+    searchKeys[i] = `${card.id.toLowerCase()}\0${card.label.toLowerCase()}\0card #${String(displayNum).padStart(4, '0')}`;
+    cardHeadings[i] = formatCompiledCardHeading(card.id, displayNum);
+  }
+
+  return {
+    count,
+    flatNumbers,
+    hasFreeCenter,
+    searchKeys,
+    cardHeadings,
+  };
+}
+
 export function compileEvalContext(
   calledNumbers: number[],
   pattern: PatternType,
@@ -1088,6 +1155,155 @@ export function compileEvalContext(
     targetMasks,
     freeSpaceEnabled,
   };
+}
+
+// Total buckets for O(N) counting sort:
+// Bingo cards: buckets 0..25 sorted by (25 - matchedCount)
+// Non-bingo cards: buckets 26..701 sorted by 26 + closestRemaining * 26 + (25 - matchedCount)
+const TOTAL_SORT_BUCKETS = 26 + 26 * 26;
+
+export function evaluateAllCardsFast(
+  buffer: CompiledCardBuffer,
+  ctx: CompiledEvalContext
+): HallEvaluationSnapshot {
+  const { count, flatNumbers, hasFreeCenter } = buffer;
+  const { calledLookup, targetMasks, freeSpaceEnabled } = ctx;
+  const numTargets = targetMasks.length;
+
+  const matchedBitmasks = new Int32Array(count);
+  const winningBitmasks = new Int32Array(count);
+  const closestRemaining = new Uint8Array(count);
+  const totalMatchedCount = new Uint8Array(count);
+  const isBingoFlags = new Uint8Array(count);
+  const rankedIndices = new Int32Array(count);
+
+  if (count === 0) {
+    return {
+      count: 0,
+      matchedBitmasks,
+      winningBitmasks,
+      closestRemaining,
+      totalMatchedCount,
+      isBingoFlags,
+      rankedIndices,
+      winnersCount: 0,
+      oneAwayCount: 0,
+      threeToGoCount: 0,
+    };
+  }
+
+  const bucketCounts = new Int32Array(TOTAL_SORT_BUCKETS);
+  const bucketKeys = new Uint16Array(count);
+
+  let winnersCount = 0;
+  let oneAwayCount = 0;
+  let threeToGoCount = 0;
+
+  for (let i = 0; i < count; i++) {
+    const base = i * 25;
+    let matchedMask = 0;
+    let matchedCount = 0;
+
+    for (let cell = 0; cell < 25; cell++) {
+      const val = flatNumbers[base + cell];
+      if (val !== 0 && calledLookup[val] === 1) {
+        matchedMask |= 1 << cell;
+        matchedCount++;
+      }
+    }
+
+    if (freeSpaceEnabled && hasFreeCenter[i] === 1) {
+      matchedMask |= 1 << 12;
+    }
+
+    let minMissing = 25;
+    let winMask = 0;
+    let isBingo = 0;
+
+    for (let t = 0; t < numTargets; t++) {
+      const tMask = targetMasks[t];
+      let missing = tMask & ~matchedMask;
+      if (missing === 0) {
+        isBingo = 1;
+        minMissing = 0;
+        winMask |= tMask;
+      } else if (isBingo === 0) {
+        missing = missing - ((missing >>> 1) & 0x55555555);
+        missing = (missing & 0x33333333) + ((missing >>> 2) & 0x33333333);
+        const pop = (((missing + (missing >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24;
+        if (pop < minMissing) {
+          minMissing = pop;
+        }
+      }
+    }
+
+    if (numTargets === 0) {
+      minMissing = 0;
+    }
+
+    matchedBitmasks[i] = matchedMask;
+    winningBitmasks[i] = winMask;
+    closestRemaining[i] = minMissing;
+    totalMatchedCount[i] = matchedCount;
+    isBingoFlags[i] = isBingo;
+
+    if (isBingo === 1) {
+      winnersCount++;
+    } else {
+      if (minMissing === 1) oneAwayCount++;
+      if (minMissing <= 3) threeToGoCount++;
+    }
+
+    const cappedMatched = matchedCount > 25 ? 25 : matchedCount;
+    const cappedMissing = minMissing > 25 ? 25 : minMissing;
+    const key =
+      isBingo === 1
+        ? 25 - cappedMatched
+        : 26 + cappedMissing * 26 + (25 - cappedMatched);
+    bucketKeys[i] = key;
+    bucketCounts[key]++;
+  }
+
+  // Prefix sums for stable O(N) scatter
+  const bucketOffsets = new Int32Array(TOTAL_SORT_BUCKETS);
+  let offset = 0;
+  for (let b = 0; b < TOTAL_SORT_BUCKETS; b++) {
+    bucketOffsets[b] = offset;
+    offset += bucketCounts[b];
+  }
+
+  for (let i = 0; i < count; i++) {
+    const key = bucketKeys[i];
+    rankedIndices[bucketOffsets[key]++] = i;
+  }
+
+  return {
+    count,
+    matchedBitmasks,
+    winningBitmasks,
+    closestRemaining,
+    totalMatchedCount,
+    isBingoFlags,
+    rankedIndices,
+    winnersCount,
+    oneAwayCount,
+    threeToGoCount,
+  };
+}
+
+export function findNumberCellIndex(
+  flatNumbers: Uint8Array,
+  cardIndex: number,
+  targetNum: number | null
+): number {
+  if (targetNum === null || targetNum < 1 || targetNum > 75) return -1;
+  const base = cardIndex * 25;
+  for (let cell = 0; cell < 25; cell++) {
+    if (flatNumbers[base + cell] === targetNum) {
+      return cell;
+    }
+  }
+  return -1;
 }
 
 export function evaluateCardFast(
@@ -1166,5 +1382,6 @@ export function extractGridFromPackFlat(gridsFlat: unknown[], cardIndex: number)
   }
   return grid;
 }
+
 
 

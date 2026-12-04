@@ -131,22 +131,51 @@ function sanitizeCardId(rawId: string): string {
   return cleaned || `CARD-${Date.now().toString(36).toUpperCase()}`;
 }
 
-function extractTrailingNumber(id: string): number | null {
-  const match = /(\d+)$/.exec(id);
-  return match ? Number.parseInt(match[1], 10) : null;
-}
+function sortCardsByNaturalId(list: BingoCardRecord[]): BingoCardRecord[] {
+  const len = list.length;
+  if (len <= 1) return list.slice();
 
-function compareCardIdsFast(aId: string, bId: string): number {
-  const aNum = extractTrailingNumber(aId);
-  const bNum = extractTrailingNumber(bId);
-  if (aNum !== null && bNum !== null) {
-    const aPrefix = aId.slice(0, aId.length - String(aNum).length);
-    const bPrefix = bId.slice(0, bId.length - String(bNum).length);
-    if (aPrefix === bPrefix && aNum !== bNum) {
-      return aNum - bNum;
+  const prefixes = new Array<string>(len);
+  const nums = new Int32Array(len);
+  const order = new Int32Array(len);
+
+  for (let i = 0; i < len; i++) {
+    order[i] = i;
+    const id = list[i].id;
+    let digitStart = id.length;
+    while (digitStart > 0) {
+      const code = id.charCodeAt(digitStart - 1);
+      if (code >= 48 && code <= 57) {
+        digitStart--;
+      } else {
+        break;
+      }
+    }
+    if (digitStart < id.length && id.length - digitStart <= 9) {
+      prefixes[i] = id.slice(0, digitStart);
+      nums[i] = Number.parseInt(id.slice(digitStart), 10);
+    } else {
+      prefixes[i] = id;
+      nums[i] = -1;
     }
   }
-  return aId < bId ? -1 : aId > bId ? 1 : 0;
+
+  order.sort((ia, ib) => {
+    const na = nums[ia];
+    const nb = nums[ib];
+    if (na >= 0 && nb >= 0 && prefixes[ia] === prefixes[ib]) {
+      return na - nb;
+    }
+    const ida = list[ia].id;
+    const idb = list[ib].id;
+    return ida < idb ? -1 : ida > idb ? 1 : 0;
+  });
+
+  const result = new Array<BingoCardRecord>(len);
+  for (let i = 0; i < len; i++) {
+    result[i] = list[order[i]];
+  }
+  return result;
 }
 
 export function resolveLoginIdentifierToEmail(identifier: string): string | null {
@@ -177,6 +206,7 @@ export function useBingoGame() {
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
 
   const [gameMeta, setGameMeta] = useState(FALLBACK_GAME_META);
+  const gameMetaRef = useRef(FALLBACK_GAME_META);
   const [gameDocExists, setGameDocExists] = useState<boolean | null>(null);
   const [cards, setCards] = useState<BingoCardRecord[]>([]);
   const [claims, setClaims] = useState<BingoClaim[]>([]);
@@ -453,7 +483,7 @@ export function useBingoGame() {
           const data = snapshot.data();
           gameDocExistsRef.current = true;
           setGameDocExists(true);
-          setGameMeta({
+          const nextMeta = {
             roundNumber: typeof data.roundNumber === 'number' ? data.roundNumber : 1,
             roundTitle:
               typeof data.roundTitle === 'string' && data.roundTitle.trim()
@@ -467,10 +497,13 @@ export function useBingoGame() {
             freeSpaceEnabled:
               typeof data.freeSpaceEnabled === 'boolean' ? data.freeSpaceEnabled : true,
             updatedAt: timestampToIso(data.updatedAt),
-          });
+          };
+          gameMetaRef.current = nextMeta;
+          setGameMeta(nextMeta);
         } else {
           gameDocExistsRef.current = false;
           setGameDocExists(false);
+          gameMetaRef.current = FALLBACK_GAME_META;
           setGameMeta(FALLBACK_GAME_META);
         }
         setLoading(false);
@@ -487,13 +520,11 @@ export function useBingoGame() {
       const legacy = legacyCardsRef.current;
       const packed = packCardsRef.current;
       if (legacy.length === 0) {
-        const sorted = packed.slice().sort((a, b) => compareCardIdsFast(a.id, b.id));
-        setCards(sorted);
+        setCards(sortCardsByNaturalId(packed));
         return;
       }
       if (packed.length === 0) {
-        const sorted = legacy.slice().sort((a, b) => compareCardIdsFast(a.id, b.id));
-        setCards(sorted);
+        setCards(sortCardsByNaturalId(legacy));
         return;
       }
       const seen = new Set<string>();
@@ -507,8 +538,7 @@ export function useBingoGame() {
           merged.push(legacy[i]);
         }
       }
-      merged.sort((a, b) => compareCardIdsFast(a.id, b.id));
-      setCards(merged);
+      setCards(sortCardsByNaturalId(merged));
     };
 
     const cardsQuery = query(collection(db, 'cards'), where('gameId', '==', GAME_DOC_ID));
@@ -888,7 +918,8 @@ export function useBingoGame() {
   }, [activeSessions]);
 
   const drawBall = useCallback(async (): Promise<number | null> => {
-    const calledSet = new Set(gameMeta.calledNumbers);
+    const prevMeta = gameMetaRef.current;
+    const calledSet = new Set(prevMeta.calledNumbers);
     const available: number[] = [];
     for (let n = 1; n <= 75; n++) {
       if (!calledSet.has(n)) available.push(n);
@@ -896,7 +927,15 @@ export function useBingoGame() {
     if (available.length === 0) return null;
 
     const next = available[Math.floor(Math.random() * available.length)];
-    const nextCalled = [...gameMeta.calledNumbers, next];
+    const nextCalled = [...prevMeta.calledNumbers, next];
+    const optimisticMeta = {
+      ...prevMeta,
+      calledNumbers: nextCalled,
+      updatedAt: new Date().toISOString(),
+    };
+    gameMetaRef.current = optimisticMeta;
+    setGameMeta(optimisticMeta);
+
     try {
       await updateDoc(doc(db, 'games', GAME_DOC_ID), {
         calledNumbers: nextCalled,
@@ -904,57 +943,91 @@ export function useBingoGame() {
       });
       return next;
     } catch (err) {
+      gameMetaRef.current = prevMeta;
+      setGameMeta(prevMeta);
       handleFirestoreError(err, OperationType.UPDATE, `games/${GAME_DOC_ID}`);
     }
-  }, [gameMeta.calledNumbers]);
+  }, []);
 
-  const toggleNumber = useCallback(
-    async (num: number): Promise<boolean> => {
-      if (!Number.isInteger(num) || num < 1 || num > 75) {
-        throw new Error('Ball number must be an integer between 1 and 75.');
-      }
-      const exists = gameMeta.calledNumbers.includes(num);
-      const nextCalled = exists
-        ? gameMeta.calledNumbers.filter((n) => n !== num)
-        : [...gameMeta.calledNumbers, num];
+  const toggleNumber = useCallback(async (num: number): Promise<boolean> => {
+    if (!Number.isInteger(num) || num < 1 || num > 75) {
+      throw new Error('Ball number must be an integer between 1 and 75.');
+    }
+    const prevMeta = gameMetaRef.current;
+    const exists = prevMeta.calledNumbers.includes(num);
+    const nextCalled = exists
+      ? prevMeta.calledNumbers.filter((n) => n !== num)
+      : [...prevMeta.calledNumbers, num];
 
-      try {
-        await updateDoc(doc(db, 'games', GAME_DOC_ID), {
-          calledNumbers: nextCalled,
-          updatedAt: serverTimestamp(),
-        });
-        return !exists;
-      } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, `games/${GAME_DOC_ID}`);
-      }
-    },
-    [gameMeta.calledNumbers]
-  );
+    const optimisticMeta = {
+      ...prevMeta,
+      calledNumbers: nextCalled,
+      updatedAt: new Date().toISOString(),
+    };
+    gameMetaRef.current = optimisticMeta;
+    setGameMeta(optimisticMeta);
+
+    try {
+      await updateDoc(doc(db, 'games', GAME_DOC_ID), {
+        calledNumbers: nextCalled,
+        updatedAt: serverTimestamp(),
+      });
+      return !exists;
+    } catch (err) {
+      gameMetaRef.current = prevMeta;
+      setGameMeta(prevMeta);
+      handleFirestoreError(err, OperationType.UPDATE, `games/${GAME_DOC_ID}`);
+    }
+  }, []);
 
   const undoLastCall = useCallback(async (): Promise<void> => {
-    if (gameMeta.calledNumbers.length === 0) return;
-    const nextCalled = gameMeta.calledNumbers.slice(0, -1);
+    const prevMeta = gameMetaRef.current;
+    if (prevMeta.calledNumbers.length === 0) return;
+    const nextCalled = prevMeta.calledNumbers.slice(0, -1);
+    const optimisticMeta = {
+      ...prevMeta,
+      calledNumbers: nextCalled,
+      updatedAt: new Date().toISOString(),
+    };
+    gameMetaRef.current = optimisticMeta;
+    setGameMeta(optimisticMeta);
+
     try {
       await updateDoc(doc(db, 'games', GAME_DOC_ID), {
         calledNumbers: nextCalled,
         updatedAt: serverTimestamp(),
       });
     } catch (err) {
+      gameMetaRef.current = prevMeta;
+      setGameMeta(prevMeta);
       handleFirestoreError(err, OperationType.UPDATE, `games/${GAME_DOC_ID}`);
     }
-  }, [gameMeta.calledNumbers]);
+  }, []);
 
   const resetRound = useCallback(async (): Promise<void> => {
+    const prevMeta = gameMetaRef.current;
+    const nextRound = Math.min(prevMeta.roundNumber + 1, 100000);
+    const optimisticMeta = {
+      ...prevMeta,
+      roundNumber: nextRound,
+      calledNumbers: [],
+      updatedAt: new Date().toISOString(),
+    };
+    gameMetaRef.current = optimisticMeta;
+    setGameMeta(optimisticMeta);
+
     try {
       await updateDoc(doc(db, 'games', GAME_DOC_ID), {
-        roundNumber: Math.min(gameMeta.roundNumber + 1, 100000),
+        roundNumber: nextRound,
         calledNumbers: [],
         updatedAt: serverTimestamp(),
       });
     } catch (err) {
+      gameMetaRef.current = prevMeta;
+      setGameMeta(prevMeta);
       handleFirestoreError(err, OperationType.UPDATE, `games/${GAME_DOC_ID}`);
     }
-  }, [gameMeta.roundNumber]);
+  }, []);
 
   const updateSettings = useCallback(
     async (settings: {
@@ -963,17 +1036,22 @@ export function useBingoGame() {
       freeSpaceEnabled?: boolean;
       roundTitle?: string;
     }): Promise<void> => {
+      const prevMeta = gameMetaRef.current;
+      const optimisticMeta = { ...prevMeta, updatedAt: new Date().toISOString() };
       const payload: Record<string, unknown> = {
         updatedAt: serverTimestamp(),
       };
       if (settings.pattern !== undefined) {
         payload.pattern = settings.pattern;
+        optimisticMeta.pattern = settings.pattern;
       }
       if (settings.customPatternMask !== undefined) {
         payload.customPatternFlat = maskToFlat(settings.customPatternMask);
+        optimisticMeta.customPatternMask = settings.customPatternMask;
       }
       if (typeof settings.freeSpaceEnabled === 'boolean') {
         payload.freeSpaceEnabled = settings.freeSpaceEnabled;
+        optimisticMeta.freeSpaceEnabled = settings.freeSpaceEnabled;
       }
       if (typeof settings.roundTitle === 'string') {
         const cleanedTitle = settings.roundTitle
@@ -983,11 +1061,17 @@ export function useBingoGame() {
           throw new Error('Round title cannot be empty.');
         }
         payload.roundTitle = cleanedTitle;
+        optimisticMeta.roundTitle = cleanedTitle;
       }
+
+      gameMetaRef.current = optimisticMeta;
+      setGameMeta(optimisticMeta);
 
       try {
         await updateDoc(doc(db, 'games', GAME_DOC_ID), payload);
       } catch (err) {
+        gameMetaRef.current = prevMeta;
+        setGameMeta(prevMeta);
         handleFirestoreError(err, OperationType.UPDATE, `games/${GAME_DOC_ID}`);
       }
     },

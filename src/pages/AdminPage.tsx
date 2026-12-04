@@ -30,9 +30,11 @@ import { getFriendlyFirestoreError } from '../firebase';
 import {
   BINGO_LETTERS,
   COLUMN_RANGES,
+  MAX_HALL_CARDS,
   PATTERN_OPTIONS,
+  compileCardBuffer,
   compileEvalContext,
-  evaluateCardFast,
+  evaluateAllCardsFast,
   formatBall,
   generateRandomCardGrid,
   getPatternPreviewMask,
@@ -132,9 +134,15 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 
   // New Custom Card Drawer State
   const [showNewCardForm, setShowNewCardForm] = useState(false);
+  const [newCardIdInput, setNewCardIdInput] = useState('');
   const [newCardLabel, setNewCardLabel] = useState('');
   const [newCardGrid, setNewCardGrid] = useState<BingoGrid>(() => generateRandomCardGrid());
   const [newCardError, setNewCardError] = useState<string | null>(null);
+  const [savingNewCard, setSavingNewCard] = useState(false);
+  const newCardCellRefs = React.useRef<(HTMLInputElement | null)[]>([]);
+
+  const [generateQtyDraft, setGenerateQtyDraft] = useState('5');
+  const [generatingQty, setGeneratingQty] = useState(false);
 
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
   const [importingPdf, setImportingPdf] = useState(false);
@@ -147,6 +155,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [cardsSearchQuery, setCardsSearchQuery] = useState('');
   const deferredCardsSearch = React.useDeferredValue(cardsSearchQuery);
   const [cardsTablePage, setCardsTablePage] = useState(1);
+  const [adminPageJumpDraft, setAdminPageJumpDraft] = useState('1');
 
   const activePatternMeta = useMemo(
     () => PATTERN_OPTIONS.find((p) => p.id === gameState.pattern) ?? PATTERN_OPTIONS[0],
@@ -210,6 +219,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       ? gameState.calledNumbers[gameState.calledNumbers.length - 1]
       : null;
 
+  const cardBuffer = useMemo(() => compileCardBuffer(gameState.cards), [gameState.cards]);
+
   const evalContext = useMemo(
     () =>
       compileEvalContext(
@@ -226,52 +237,66 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     ]
   );
 
-  const cardStandings = useMemo(() => {
-    return gameState.cards
-      .map((card) => ({
-        card,
-        evalRes: evaluateCardFast(card.grid, evalContext),
-      }))
-      .sort((a, b) => {
-        if (a.evalRes.isBingo !== b.evalRes.isBingo) return a.evalRes.isBingo ? -1 : 1;
-        if (a.evalRes.closestRemaining !== b.evalRes.closestRemaining) {
-          return a.evalRes.closestRemaining - b.evalRes.closestRemaining;
-        }
-        return b.evalRes.totalMatchedCount - a.evalRes.totalMatchedCount;
-      });
-  }, [gameState.cards, evalContext]);
+  const deferredEvalContext = React.useDeferredValue(evalContext);
 
-  const filteredCardStandings = useMemo(() => {
+  const hallEval = useMemo(
+    () => evaluateAllCardsFast(cardBuffer, deferredEvalContext),
+    [cardBuffer, deferredEvalContext]
+  );
+
+  const filteredCardIndices = useMemo(() => {
+    const n = hallEval.count;
+    if (n === 0) return [];
     const q = deferredCardsSearch.trim().toLowerCase();
-    if (!q) return cardStandings;
-    return cardStandings.filter(
-      ({ card }) =>
-        card.id.toLowerCase().includes(q) || card.label.toLowerCase().includes(q)
-    );
-  }, [cardStandings, deferredCardsSearch]);
+    const hasQuery = q.length > 0;
+    const { rankedIndices } = hallEval;
+    const { searchKeys } = cardBuffer;
+
+    const result: number[] = [];
+    for (let pos = 0; pos < n; pos++) {
+      const idx = rankedIndices[pos];
+      if (hasQuery && !searchKeys[idx].includes(q)) continue;
+      result.push(idx);
+    }
+    return result;
+  }, [hallEval, cardBuffer, deferredCardsSearch]);
 
   const adminCardsPageSize = 100;
   const adminCardsTotalPages = Math.max(
     1,
-    Math.ceil(filteredCardStandings.length / adminCardsPageSize)
+    Math.ceil(filteredCardIndices.length / adminCardsPageSize)
   );
   const safeAdminCardsPage = Math.min(cardsTablePage, adminCardsTotalPages);
   const visibleAdminStandings = useMemo(() => {
     const start = (safeAdminCardsPage - 1) * adminCardsPageSize;
-    return filteredCardStandings.slice(start, start + adminCardsPageSize);
-  }, [filteredCardStandings, safeAdminCardsPage]);
+    const end = Math.min(start + adminCardsPageSize, filteredCardIndices.length);
+    const slice: {
+      card: BingoCardRecord;
+      totalMatchedCount: number;
+      closestRemaining: number;
+      isBingo: boolean;
+    }[] = [];
+    for (let i = start; i < end; i++) {
+      const idx = filteredCardIndices[i];
+      slice.push({
+        card: gameState.cards[idx],
+        totalMatchedCount: hallEval.totalMatchedCount[idx],
+        closestRemaining: hallEval.closestRemaining[idx],
+        isBingo: hallEval.isBingoFlags[idx] === 1,
+      });
+    }
+    return slice;
+  }, [filteredCardIndices, safeAdminCardsPage, gameState.cards, hallEval]);
 
   useEffect(() => {
     setCardsTablePage(1);
   }, [deferredCardsSearch]);
 
-  const winningCardCount = useMemo(() => {
-    let count = 0;
-    for (let i = 0; i < cardStandings.length; i++) {
-      if (cardStandings[i].evalRes.isBingo) count++;
-    }
-    return count;
-  }, [cardStandings]);
+  useEffect(() => {
+    setAdminPageJumpDraft(String(safeAdminCardsPage));
+  }, [safeAdminCardsPage]);
+
+  const winningCardCount = hallEval.winnersCount;
   const pendingClaimsCount = gameState.claims.filter((c) => c.status === 'PENDING').length;
   const authorizedDeviceCount = activeSessions.filter((s) => s.status === 'AUTHORIZED').length;
 
@@ -343,9 +368,56 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     }
   };
 
+  const parsedGenerateQty = useMemo(() => {
+    const n = Number.parseInt(generateQtyDraft, 10);
+    if (Number.isNaN(n) || n < 1) return 0;
+    return Math.min(n, MAX_HALL_CARDS);
+  }, [generateQtyDraft]);
+
+  const handleGenerateByQuantity = async () => {
+    if (generatingQty || parsedGenerateQty < 1) return;
+    const remaining = Math.max(0, MAX_HALL_CARDS - gameState.cards.length);
+    if (remaining === 0) {
+      setCardsError(`Hall limit of ${MAX_HALL_CARDS.toLocaleString()} cards reached. Delete cards before adding more.`);
+      return;
+    }
+
+    const qty = Math.min(parsedGenerateQty, remaining);
+    setGeneratingQty(true);
+    setCardsError(null);
+    setPdfImportFeedback(null);
+    try {
+      if (qty <= 5) {
+        await onGenerateCards(qty);
+        setPdfImportFeedback(`Added ${qty.toLocaleString()} card${qty === 1 ? '' : 's'}.`);
+      } else {
+        await onGenerateBulkCards(qty, (done, total) => {
+          setPdfImportFeedback(
+            `Generating cards: ${done.toLocaleString()} / ${total.toLocaleString()}...`
+          );
+        });
+        setPdfImportFeedback(`Successfully generated ${qty.toLocaleString()} cards!`);
+      }
+      window.setTimeout(() => setPdfImportFeedback(null), 5000);
+    } catch (err) {
+      setCardsError(getFriendlyFirestoreError(err));
+    } finally {
+      setGeneratingQty(false);
+    }
+  };
+
+  const focusCustomCardCell = (targetIdx: number) => {
+    if (targetIdx < 0 || targetIdx >= 25) return;
+    const el = newCardCellRefs.current[targetIdx];
+    if (el) {
+      el.focus();
+      el.select();
+    }
+  };
+
   const handleNewCardCellChange = (r: number, c: number, raw: string) => {
-    const trimmed = raw.trim();
-    const val = trimmed === '' ? null : Number.parseInt(trimmed, 10);
+    const digitsOnly = raw.replace(/\D/g, '').slice(0, 2);
+    const val = digitsOnly === '' ? null : Number.parseInt(digitsOnly, 10);
     setNewCardGrid((prev) =>
       prev.map((row, rIdx) =>
         row.map((cell, cIdx) =>
@@ -354,6 +426,61 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       )
     );
     setNewCardError(null);
+
+    // Smooth digit-by-digit auto-advance when cell value is complete
+    const shouldAdvance =
+      digitsOnly.length >= 2 ||
+      (c === 0 && digitsOnly.length === 1 && Number(digitsOnly) >= 2);
+    if (shouldAdvance) {
+      const currentIdx = r * 5 + c;
+      let nextIdx = currentIdx + 1;
+      if (nextIdx === 12) nextIdx = 13; // Skip center FREE space
+      if (nextIdx < 25) {
+        window.requestAnimationFrame(() => focusCustomCardCell(nextIdx));
+      }
+    }
+  };
+
+  const handleNewCardCellKeyDown = (
+    r: number,
+    c: number,
+    e: React.KeyboardEvent<HTMLInputElement>
+  ) => {
+    const currentIdx = r * 5 + c;
+    if (e.key === 'Backspace' && e.currentTarget.value === '') {
+      e.preventDefault();
+      let prevIdx = currentIdx - 1;
+      if (prevIdx === 12) prevIdx = 11;
+      if (prevIdx >= 0) {
+        focusCustomCardCell(prevIdx);
+      }
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      let nextIdx = currentIdx + 1;
+      if (nextIdx === 12) nextIdx = 13;
+      if (nextIdx < 25) focusCustomCardCell(nextIdx);
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      let prevIdx = currentIdx - 1;
+      if (prevIdx === 12) prevIdx = 11;
+      if (prevIdx >= 0) focusCustomCardCell(prevIdx);
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      let nextIdx = currentIdx + 5;
+      if (nextIdx === 12) nextIdx = 17;
+      if (nextIdx < 25) focusCustomCardCell(nextIdx);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      let prevIdx = currentIdx - 5;
+      if (prevIdx === 12) prevIdx = 7;
+      if (prevIdx >= 0) focusCustomCardCell(prevIdx);
+    }
+  };
+
+  const handleClearNewCardGrid = () => {
+    setNewCardGrid(Array.from({ length: 5 }, () => Array(5).fill(null)));
+    setNewCardError(null);
+    window.requestAnimationFrame(() => focusCustomCardCell(0));
   };
 
   const handleSaveNewCard = async (e: React.FormEvent) => {
@@ -363,17 +490,42 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       setNewCardError(validation.errors[0] ?? 'Card numbers are invalid.');
       return;
     }
+
+    let resolvedId = newCardIdInput.trim().toUpperCase();
+    if (resolvedId) {
+      if (/^\d+$/.test(resolvedId)) {
+        resolvedId = `CARD-${resolvedId}`;
+      }
+    } else {
+      let maxNum = 100;
+      for (const c of gameState.cards) {
+        const match = /^CARD-(\d+)$/.exec(c.id);
+        if (match) {
+          const parsed = Number.parseInt(match[1], 10);
+          if (parsed > maxNum) maxNum = parsed;
+        }
+      }
+      resolvedId = `CARD-${maxNum + 1}`;
+    }
+
+    setSavingNewCard(true);
+    setNewCardError(null);
     try {
-      await onSaveCard({
-        label: newCardLabel.trim() || 'Custom Hall Card',
+      const saved = await onSaveCard({
+        id: resolvedId,
+        label: newCardLabel.trim() || `Hall Card #${resolvedId.replace(/^CARD-/, '')}`,
         grid: newCardGrid,
       });
       setShowNewCardForm(false);
+      setNewCardIdInput('');
       setNewCardLabel('');
       setNewCardGrid(generateRandomCardGrid());
-      setNewCardError(null);
+      setPdfImportFeedback(`Registered ${saved.id} to the hall database.`);
+      window.setTimeout(() => setPdfImportFeedback(null), 4000);
     } catch (err: unknown) {
       setNewCardError(err instanceof Error ? err.message : 'Could not save card.');
+    } finally {
+      setSavingNewCard(false);
     }
   };
 
@@ -648,9 +800,9 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                           onClick={() => void handleToggleBall(n)}
                           aria-pressed={isCalled}
                           aria-label={`Ball ${letter}-${n}${isCalled ? ', called' : ''}`}
-                          className={`flex h-9 items-center justify-center rounded-md font-mono text-xs font-semibold tabular-nums transition-colors cursor-pointer ${
+                          className={`flex h-9 items-center justify-center rounded-md font-mono text-xs font-semibold tabular-nums active:scale-95 cursor-pointer ${
                             isLatest
-                              ? 'bg-[#115E35] text-white ring-2 ring-[#115E35]/35'
+                              ? 'bg-[#D97706] text-white ring-2 ring-[#F59E0B]/50'
                               : isCalled
                                 ? 'bg-[#115E35] text-white hover:bg-[#0D4A2A]'
                                 : 'bg-[#F4F4F0] text-[#141923] hover:bg-[#E6E6E0]'
@@ -1092,17 +1244,39 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     Delete All
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={() => void onGenerateCards(5)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#D8D8D2] bg-white px-3 py-1.5 text-xs font-semibold text-[#141923] hover:bg-[#F1F1ED] whitespace-nowrap shrink-0 cursor-pointer"
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void handleGenerateByQuantity();
+                  }}
+                  className="inline-flex items-center overflow-hidden rounded-lg border border-[#D8D8D2] bg-white"
                 >
-                  <Plus className="h-3.5 w-3.5" />
-                  Generate 5
-                </button>
+                  <input
+                    type="number"
+                    min={1}
+                    max={MAX_HALL_CARDS}
+                    value={generateQtyDraft}
+                    onChange={(e) => setGenerateQtyDraft(e.target.value)}
+                    aria-label="Number of cards to generate"
+                    placeholder="Qty"
+                    className="w-16 border-r border-[#E4E4E0] bg-[#FAFAF8] px-2 py-1.5 text-center font-mono text-xs font-semibold text-[#141923] tabular-nums focus:bg-white focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={generatingQty || parsedGenerateQty < 1}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-[#141923] hover:bg-[#F1F1ED] disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    {generatingQty
+                      ? 'Adding...'
+                      : `Add ${parsedGenerateQty > 0 ? parsedGenerateQty.toLocaleString() : ''}`}
+                  </button>
+                </form>
                 <button
                   type="button"
                   onClick={() => {
+                    setNewCardIdInput('');
+                    setNewCardLabel('');
                     setNewCardGrid(generateRandomCardGrid());
                     setNewCardError(null);
                     setShowNewCardForm((v) => !v);
@@ -1133,7 +1307,15 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 onSubmit={handleSaveNewCard}
                 className="mb-5 rounded-lg border border-[#E4E4E0] bg-[#FAFAF8] p-4"
               >
-                <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center">
+                  <input
+                    type="text"
+                    value={newCardIdInput}
+                    onChange={(e) => setNewCardIdInput(e.target.value)}
+                    placeholder="Card # (e.g. 500 or CARD-500)"
+                    aria-label="Card number or ID"
+                    className="w-full sm:w-44 rounded-md border border-[#D8D8D2] bg-white px-3 py-1.5 font-mono text-xs text-[#141923] focus:border-[#141923] focus:outline-none"
+                  />
                   <input
                     type="text"
                     value={newCardLabel}
@@ -1142,17 +1324,30 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     aria-label="New card label"
                     className="flex-1 rounded-md border border-[#D8D8D2] bg-white px-3 py-1.5 text-xs text-[#141923] focus:border-[#141923] focus:outline-none"
                   />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setNewCardGrid(generateRandomCardGrid());
-                      setNewCardError(null);
-                    }}
-                    className="rounded-md border border-[#D8D8D2] bg-white px-3 py-1.5 text-xs font-semibold text-[#141923] hover:bg-[#F1F1ED] whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    Auto-Fill Numbers
-                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={handleClearNewCardGrid}
+                      className="rounded-md border border-[#D8D8D2] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#5C6470] hover:bg-[#F1F1ED] hover:text-[#141923] whitespace-nowrap cursor-pointer"
+                    >
+                      Clear Digits
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNewCardGrid(generateRandomCardGrid());
+                        setNewCardError(null);
+                      }}
+                      className="rounded-md border border-[#D8D8D2] bg-white px-3 py-1.5 text-xs font-semibold text-[#141923] hover:bg-[#F1F1ED] whitespace-nowrap cursor-pointer"
+                    >
+                      Auto-Fill
+                    </button>
+                  </div>
                 </div>
+
+                <p className="mb-3 text-center text-[11px] text-[#5C6470]">
+                  Type digits square by square (auto-advances) · B: 1–15 · I: 16–30 · N: 31–45 · G: 46–60 · O: 61–75
+                </p>
 
                 <div className="mx-auto max-w-[300px]">
                   <div className="mb-1 grid grid-cols-5 gap-1.5">
@@ -1167,8 +1362,9 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   </div>
                   <div className="grid grid-cols-5 gap-1.5">
                     {newCardGrid.map((row, rIdx) =>
-                      row.map((val, cIdx) =>
-                        rIdx === 2 && cIdx === 2 ? (
+                      row.map((val, cIdx) => {
+                        const cellIdx = rIdx * 5 + cIdx;
+                        return rIdx === 2 && cIdx === 2 ? (
                           <div
                             key={`${rIdx}-${cIdx}`}
                             className="flex h-10 items-center justify-center rounded border border-[#E4E4E0] bg-[#EEEEEA] font-display text-[10px] font-bold text-[#5C6470]"
@@ -1178,15 +1374,21 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         ) : (
                           <input
                             key={`${rIdx}-${cIdx}`}
-                            type="number"
-                            min={COLUMN_RANGES[cIdx].min}
-                            max={COLUMN_RANGES[cIdx].max}
+                            ref={(el) => {
+                              newCardCellRefs.current[cellIdx] = el;
+                            }}
+                            type="text"
+                            inputMode="numeric"
+                            maxLength={2}
+                            placeholder={`${COLUMN_RANGES[cIdx].min}–${COLUMN_RANGES[cIdx].max}`}
+                            aria-label={`${BINGO_LETTERS[cIdx]} row ${rIdx + 1}`}
                             value={val ?? ''}
                             onChange={(e) => handleNewCardCellChange(rIdx, cIdx, e.target.value)}
-                            className="h-10 w-full rounded border border-[#D8D8D2] bg-white text-center font-mono text-xs font-bold text-[#141923] tabular-nums focus:border-[#141923] focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                            onKeyDown={(e) => handleNewCardCellKeyDown(rIdx, cIdx, e)}
+                            className="h-10 w-full rounded border border-[#D8D8D2] bg-white text-center font-mono text-xs font-bold text-[#141923] tabular-nums placeholder:text-[9px] placeholder:font-normal placeholder:text-[#9CA3AF] focus:border-[#141923] focus:outline-none"
                           />
-                        )
-                      )
+                        );
+                      })
                     )}
                   </div>
                 </div>
@@ -1200,9 +1402,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 <div className="mt-3 flex justify-end">
                   <button
                     type="submit"
-                    className="rounded-lg bg-[#C81E1E] px-4 py-2 text-xs font-semibold text-white hover:bg-[#A81818] cursor-pointer"
+                    disabled={savingNewCard}
+                    className="rounded-lg bg-[#C81E1E] px-4 py-2 text-xs font-semibold text-white hover:bg-[#A81818] disabled:opacity-50 cursor-pointer"
                   >
-                    Register Card
+                    {savingNewCard ? 'Registering...' : 'Register Card'}
                   </button>
                 </div>
               </form>
@@ -1220,15 +1423,15 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 />
                 <span className="text-[11px] font-medium text-[#5C6470] tabular-nums">
                   Showing{' '}
-                  {filteredCardStandings.length === 0
+                  {filteredCardIndices.length === 0
                     ? 0
                     : ((safeAdminCardsPage - 1) * adminCardsPageSize + 1).toLocaleString()}
                   –
                   {Math.min(
                     safeAdminCardsPage * adminCardsPageSize,
-                    filteredCardStandings.length
+                    filteredCardIndices.length
                   ).toLocaleString()}{' '}
-                  of {filteredCardStandings.length.toLocaleString()}
+                  of {filteredCardIndices.length.toLocaleString()}
                 </span>
               </div>
             )}
@@ -1262,23 +1465,23 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       </td>
                     </tr>
                   ) : (
-                    visibleAdminStandings.map(({ card, evalRes }) => (
+                    visibleAdminStandings.map(({ card, totalMatchedCount, closestRemaining, isBingo }) => (
                       <tr key={card.id} className="hover:bg-[#FAFAF8]">
                         <td className="py-2.5 pr-3 font-mono font-bold text-[#141923] whitespace-nowrap">
                           {card.id}
                         </td>
                         <td className="py-2.5 pr-3 text-[#5C6470]">{card.label}</td>
                         <td className="py-2.5 pr-3 text-right font-mono tabular-nums text-[#141923]">
-                          {evalRes.totalMatchedCount}
+                          {totalMatchedCount}
                         </td>
                         <td className="py-2.5 pr-3 text-right font-mono font-semibold tabular-nums whitespace-nowrap">
-                          {evalRes.isBingo ? (
+                          {isBingo ? (
                             <span className="text-[#15803D]">BINGO</span>
-                          ) : evalRes.closestRemaining === 1 ? (
+                          ) : closestRemaining === 1 ? (
                             <span className="text-[#D97706]">1 away</span>
                           ) : (
                             <span className="text-[#5C6470]">
-                              {evalRes.closestRemaining} away
+                              {closestRemaining} away
                             </span>
                           )}
                         </td>
@@ -1319,10 +1522,30 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 >
                   Previous
                 </button>
-                <span className="font-mono text-xs font-semibold text-[#5C6470] tabular-nums">
-                  Page {safeAdminCardsPage.toLocaleString()} of{' '}
-                  {adminCardsTotalPages.toLocaleString()}
-                </span>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const parsed = Number.parseInt(adminPageJumpDraft, 10);
+                    if (!Number.isNaN(parsed)) {
+                      setCardsTablePage(Math.min(adminCardsTotalPages, Math.max(1, parsed)));
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5"
+                >
+                  <span className="font-mono text-xs font-semibold text-[#5C6470]">Page</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={adminCardsTotalPages}
+                    value={adminPageJumpDraft}
+                    onChange={(e) => setAdminPageJumpDraft(e.target.value)}
+                    aria-label="Jump to admin cards page"
+                    className="w-14 rounded border border-[#D8D8D2] bg-[#FAFAF8] px-1.5 py-0.5 text-center font-mono text-xs font-semibold text-[#141923] tabular-nums focus:border-[#141923] focus:bg-white focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                  />
+                  <span className="font-mono text-xs font-semibold text-[#5C6470] tabular-nums">
+                    of {adminCardsTotalPages.toLocaleString()}
+                  </span>
+                </form>
                 <button
                   type="button"
                   disabled={safeAdminCardsPage >= adminCardsTotalPages}
