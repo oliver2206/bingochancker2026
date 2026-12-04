@@ -50,6 +50,7 @@ export default function App() {
     resolveClaim,
     clearClaims,
     clearCards,
+    deleteTargetCards,
     listDelegatedAdmins,
     addDelegatedAdmin,
     removeDelegatedAdmin,
@@ -180,6 +181,7 @@ export default function App() {
           onResolveClaim={resolveClaim}
           onClearClaims={clearClaims}
           onClearCards={clearCards}
+          onDeleteTargetCards={deleteTargetCards}
           onInspectCard={handleInspectFromAdmin}
           onLogout={logoutAdmin}
           onRevokeSession={revokeDeviceSession}

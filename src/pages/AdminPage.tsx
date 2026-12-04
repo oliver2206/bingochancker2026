@@ -15,7 +15,9 @@ import {
   Settings,
   Laptop,
   FileUp,
+  Lock,
   Palette,
+  Unlock,
 } from 'lucide-react';
 import { exportCardsPdf, parseBingoCardsFromFile } from '../lib/pdfParser';
 import { AdminSettingsModal, type AdminSettingsTab } from '../components/AdminSettingsModal';
@@ -74,6 +76,10 @@ interface AdminPageProps {
   onResolveClaim: (id: string, status: ClaimStatus) => Promise<void>;
   onClearClaims: () => Promise<void>;
   onClearCards: (onProgress?: (deleted: number, total: number) => void) => Promise<void>;
+  onDeleteTargetCards: (
+    targetCount: number,
+    onProgress?: (deleted: number, total: number) => void
+  ) => Promise<number>;
   onInspectCard: (cardId: string, grid: BingoGrid) => void;
   onLogout: () => Promise<void>;
   onRevokeSession: (sessionId: string) => Promise<void>;
@@ -110,6 +116,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   onResolveClaim,
   onClearClaims,
   onClearCards,
+  onDeleteTargetCards,
   onInspectCard,
   onLogout,
   onRevokeSession,
@@ -131,6 +138,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [savingTitle, setSavingTitle] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busyDraw, setBusyDraw] = useState(false);
+  const [lockCalledNumbers, setLockCalledNumbers] = useState(true);
+  const [boardLockHint, setBoardLockHint] = useState<string | null>(null);
 
   // New Custom Card Drawer State
   const [showNewCardForm, setShowNewCardForm] = useState(false);
@@ -149,6 +158,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [pdfImportFeedback, setPdfImportFeedback] = useState<string | null>(null);
   const [showCardStudio, setShowCardStudio] = useState(false);
   const [confirmClearCards, setConfirmClearCards] = useState(false);
+  const [deleteQtyDraft, setDeleteQtyDraft] = useState('100');
+  const [confirmDeleteTarget, setConfirmDeleteTarget] = useState(false);
   const [clearingCards, setClearingCards] = useState(false);
   const [clearProgress, setClearProgress] = useState<{ deleted: number; total: number } | null>(null);
   const [cardsError, setCardsError] = useState<string | null>(null);
@@ -318,6 +329,14 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 
   const handleToggleBall = async (num: number) => {
     setActionError(null);
+    if (lockCalledNumbers && calledSet.has(num)) {
+      setBoardLockHint(
+        `${formatBall(num)} is locked and cannot be removed. Click "Locked" above to unlock.`
+      );
+      window.setTimeout(() => setBoardLockHint(null), 3200);
+      return;
+    }
+    setBoardLockHint(null);
     try {
       const active = await onToggleNumber(num);
       if (active && soundEnabled) {
@@ -358,6 +377,39 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       });
       setConfirmClearCards(false);
       setPdfImportFeedback('All registered cards were deleted from the hall database.');
+    } catch (err) {
+      const friendly = getFriendlyFirestoreError(err);
+      setCardsError(friendly);
+      setActionError(friendly);
+    } finally {
+      setClearingCards(false);
+      setClearProgress(null);
+    }
+  };
+
+  const parsedDeleteQty = useMemo(() => {
+    const n = Number.parseInt(deleteQtyDraft, 10);
+    if (Number.isNaN(n) || n < 1) return 0;
+    return Math.min(n, MAX_HALL_CARDS);
+  }, [deleteQtyDraft]);
+
+  const handleDeleteTargetAmount = async () => {
+    if (clearingCards || parsedDeleteQty < 1 || gameState.cards.length === 0) return;
+    const target = Math.min(parsedDeleteQty, gameState.cards.length);
+    setActionError(null);
+    setCardsError(null);
+    setPdfImportFeedback(null);
+    setClearingCards(true);
+    setClearProgress({ deleted: 0, total: target });
+    try {
+      const deletedCount = await onDeleteTargetCards(target, (deleted, total) => {
+        setClearProgress({ deleted, total });
+      });
+      setConfirmDeleteTarget(false);
+      setPdfImportFeedback(
+        `Deleted ${deletedCount.toLocaleString()} card${deletedCount === 1 ? '' : 's'} from the hall database.`
+      );
+      window.setTimeout(() => setPdfImportFeedback(null), 5000);
     } catch (err) {
       const friendly = getFriendlyFirestoreError(err);
       setCardsError(friendly);
@@ -742,42 +794,81 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 Master Caller Board (1–75)
               </h2>
               <p className="mt-0.5 text-xs text-[#5C6470] tabular-nums">
-                {gameState.calledNumbers.length} of 75 numbers called · Click any number to mark or unmark across all cards
+                {gameState.calledNumbers.length} of 75 numbers called ·{' '}
+                {lockCalledNumbers
+                  ? 'Click any uncalled number to mark & lock (locked numbers cannot be removed)'
+                  : 'Unlocked · Click any number to mark or unmark across all cards'}
               </p>
             </div>
 
-            {confirmReset ? (
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAutoIntervalSec(0);
-                    setConfirmReset(false);
-                    void onResetRound();
-                  }}
-                  className="rounded-lg bg-[#DC2626] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#B91C1C] whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  Confirm Reset
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmReset(false)}
-                  className="rounded-lg border border-[#D8D8D2] bg-white px-3 py-1.5 text-xs font-semibold text-[#5C6470] hover:text-[#141923] whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  Cancel
-                </button>
-              </div>
-            ) : (
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button
                 type="button"
-                onClick={() => setConfirmReset(true)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#D8D8D2] bg-white px-3.5 py-2 text-xs font-semibold text-[#141923] transition-colors hover:bg-[#F4F4F0] whitespace-nowrap shrink-0 cursor-pointer"
+                onClick={() => {
+                  setLockCalledNumbers((v) => !v);
+                  setBoardLockHint(null);
+                }}
+                aria-pressed={lockCalledNumbers}
+                title={
+                  lockCalledNumbers
+                    ? 'Called numbers are locked so clicking cannot remove them. Click to unlock.'
+                    : 'Unlocked: clicking a called number removes it. Click to lock.'
+                }
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  lockCalledNumbers
+                    ? 'border-[#115E35]/35 bg-[#F2FBF6] text-[#115E35] hover:bg-[#E4F7EC]'
+                    : 'border-[#D97706]/40 bg-[#FFFBEB] text-[#B45309] hover:bg-[#FEF3C7]'
+                }`}
               >
-                <RotateCcw className="h-3.5 w-3.5" />
-                Reset Calls
+                {lockCalledNumbers ? (
+                  <Lock className="h-3.5 w-3.5" />
+                ) : (
+                  <Unlock className="h-3.5 w-3.5" />
+                )}
+                {lockCalledNumbers ? 'Locked' : 'Unlocked'}
               </button>
-            )}
+
+              {confirmReset ? (
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAutoIntervalSec(0);
+                      setConfirmReset(false);
+                      setBoardLockHint(null);
+                      void onResetRound();
+                    }}
+                    className="rounded-lg bg-[#DC2626] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#B91C1C] whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    Confirm Reset
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmReset(false)}
+                    className="rounded-lg border border-[#D8D8D2] bg-white px-3 py-1.5 text-xs font-semibold text-[#5C6470] hover:text-[#141923] whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmReset(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#D8D8D2] bg-white px-3.5 py-2 text-xs font-semibold text-[#141923] transition-colors hover:bg-[#F4F4F0] whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  Reset Calls
+                </button>
+              )}
+            </div>
           </div>
+
+          {boardLockHint && (
+            <div className="mb-3 flex items-center gap-2 rounded-lg border border-[#115E35]/25 bg-[#F2FBF6] px-3 py-2 text-xs font-medium text-[#115E35]">
+              <Lock className="h-3.5 w-3.5 shrink-0" />
+              <span>{boardLockHint}</span>
+            </div>
+          )}
 
           <div className="space-y-2 overflow-x-auto">
             {BINGO_LETTERS.map((letter, colIdx) => {
@@ -793,14 +884,24 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     {nums.map((n) => {
                       const isCalled = calledSet.has(n);
                       const isLatest = lastBall === n;
+                      const isLockedCalled = isCalled && lockCalledNumbers;
                       return (
                         <button
                           key={n}
                           type="button"
                           onClick={() => void handleToggleBall(n)}
                           aria-pressed={isCalled}
-                          aria-label={`Ball ${letter}-${n}${isCalled ? ', called' : ''}`}
-                          className={`flex h-9 items-center justify-center rounded-md font-mono text-xs font-semibold tabular-nums active:scale-95 cursor-pointer ${
+                          aria-label={`Ball ${letter}-${n}${isLockedCalled ? ', locked' : isCalled ? ', called' : ''}`}
+                          title={
+                            isLockedCalled
+                              ? `${letter}-${n} is locked (click Locked above to unlock)`
+                              : isCalled
+                                ? `Click to unmark ${letter}-${n}`
+                                : `Click to mark ${letter}-${n}`
+                          }
+                          className={`relative flex h-9 items-center justify-center rounded-md font-mono text-xs font-semibold tabular-nums active:scale-95 ${
+                            isLockedCalled ? 'cursor-not-allowed' : 'cursor-pointer'
+                          } ${
                             isLatest
                               ? 'bg-[#D97706] text-white ring-2 ring-[#F59E0B]/50'
                               : isCalled
@@ -1203,6 +1304,70 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   onChange={(e) => void handlePdfUpload(e)}
                   className="hidden"
                 />
+                {confirmDeleteTarget ? (
+                  <div className="inline-flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={clearingCards}
+                      onClick={() => void handleDeleteTargetAmount()}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#DC2626] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#B91C1C] disabled:opacity-55 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      {clearingCards
+                        ? clearProgress && clearProgress.total > 0
+                          ? `Deleting (${clearProgress.deleted.toLocaleString()}/${clearProgress.total.toLocaleString()})...`
+                          : 'Deleting...'
+                        : `Confirm Delete ${Math.min(parsedDeleteQty, gameState.cards.length).toLocaleString()}`}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={clearingCards}
+                      onClick={() => setConfirmDeleteTarget(false)}
+                      className="rounded-lg border border-[#D8D8D2] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#5C6470] hover:text-[#141923] disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (parsedDeleteQty > 0 && gameState.cards.length > 0) {
+                        setCardsError(null);
+                        setConfirmClearCards(false);
+                        setConfirmDeleteTarget(true);
+                      }
+                    }}
+                    className="inline-flex items-center overflow-hidden rounded-lg border border-[#DC2626]/35 bg-[#FEF2F2]"
+                  >
+                    <input
+                      type="number"
+                      min={1}
+                      max={Math.max(1, gameState.cards.length)}
+                      disabled={gameState.cards.length === 0 || clearingCards}
+                      value={deleteQtyDraft}
+                      onChange={(e) => setDeleteQtyDraft(e.target.value)}
+                      aria-label="Target number of cards to delete"
+                      placeholder="Qty"
+                      className="w-16 border-r border-[#DC2626]/25 bg-white px-2 py-1.5 text-center font-mono text-xs font-semibold text-[#991B1B] tabular-nums focus:outline-none disabled:bg-[#F7F7F5] disabled:text-[#8B929E] [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                    />
+                    <button
+                      type="submit"
+                      disabled={gameState.cards.length === 0 || clearingCards || parsedDeleteQty < 1}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-[#DC2626] hover:bg-[#FEE2E2] disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      {`Delete ${
+                        parsedDeleteQty > 0
+                          ? (gameState.cards.length > 0
+                              ? Math.min(parsedDeleteQty, gameState.cards.length)
+                              : parsedDeleteQty
+                            ).toLocaleString()
+                          : ''
+                      }`}
+                    </button>
+                  </form>
+                )}
                 {confirmClearCards ? (
                   <div className="inline-flex items-center gap-1.5">
                     <button
@@ -1235,6 +1400,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     type="button"
                     onClick={() => {
                       setCardsError(null);
+                      setConfirmDeleteTarget(false);
                       setConfirmClearCards(true);
                     }}
                     disabled={gameState.cards.length === 0 || clearingCards}

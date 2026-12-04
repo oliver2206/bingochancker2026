@@ -1616,6 +1616,126 @@ export function useBingoGame() {
     [cards.length]
   );
 
+  const deleteTargetCards = useCallback(
+    async (
+      targetCount: number,
+      onProgress?: (deleted: number, total: number) => void
+    ): Promise<number> => {
+      if (cards.length === 0) return 0;
+      const safeTarget = Math.min(Math.max(1, Math.floor(targetCount)), cards.length);
+      if (safeTarget >= cards.length) {
+        const total = cards.length;
+        await clearCards(onProgress);
+        return total;
+      }
+
+      // Delete from the newest / highest-numbered cards at the tail of the list
+      const targetCards = cards.slice(cards.length - safeTarget);
+      const deleteSet = new Set<string>();
+      for (let i = 0; i < targetCards.length; i++) {
+        deleteSet.add(targetCards[i].id);
+      }
+
+      type DeleteOp =
+        | { kind: 'deletePack'; packId: string; cardCount: number }
+        | {
+            kind: 'updatePack';
+            packId: string;
+            cardIds: string[];
+            labels: string[];
+            gridsFlat: number[];
+            cardCount: number;
+          }
+        | { kind: 'deleteLegacy'; cardId: string; cardCount: number };
+
+      const ops: DeleteOp[] = [];
+
+      for (const [packId, packData] of packDocsRef.current.entries()) {
+        let removeCount = 0;
+        for (let i = 0; i < packData.cardIds.length; i++) {
+          if (deleteSet.has(packData.cardIds[i])) {
+            removeCount++;
+          }
+        }
+        if (removeCount === 0) continue;
+
+        if (removeCount === packData.cardIds.length) {
+          ops.push({ kind: 'deletePack', packId, cardCount: removeCount });
+        } else {
+          const nextCardIds: string[] = [];
+          const nextLabels: string[] = [];
+          const nextGridsFlat: number[] = [];
+          for (let i = 0; i < packData.cardIds.length; i++) {
+            const id = packData.cardIds[i];
+            if (!deleteSet.has(id)) {
+              nextCardIds.push(id);
+              nextLabels.push(packData.labels[i] ?? id);
+              const base = i * 25;
+              for (let k = 0; k < 25; k++) {
+                nextGridsFlat.push(packData.gridsFlat[base + k] ?? 0);
+              }
+            }
+          }
+          ops.push({
+            kind: 'updatePack',
+            packId,
+            cardIds: nextCardIds,
+            labels: nextLabels,
+            gridsFlat: nextGridsFlat,
+            cardCount: removeCount,
+          });
+        }
+      }
+
+      for (let i = 0; i < targetCards.length; i++) {
+        const id = targetCards[i].id;
+        if (!cardToPackRef.current.has(id)) {
+          ops.push({ kind: 'deleteLegacy', cardId: id, cardCount: 1 });
+        }
+      }
+
+      const batchSize = 200;
+      let deletedSoFar = 0;
+
+      for (let i = 0; i < ops.length; i += batchSize) {
+        const chunk = ops.slice(i, i + batchSize);
+        const batch = writeBatch(db);
+        let chunkCardCount = 0;
+
+        for (const op of chunk) {
+          chunkCardCount += op.cardCount;
+          if (op.kind === 'deletePack') {
+            batch.delete(doc(db, 'cardPacks', op.packId));
+          } else if (op.kind === 'updatePack') {
+            batch.update(doc(db, 'cardPacks', op.packId), {
+              cardIds: op.cardIds,
+              labels: op.labels,
+              gridsFlat: op.gridsFlat,
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            batch.delete(doc(db, 'cards', op.cardId));
+          }
+        }
+
+        try {
+          await batch.commit();
+        } catch (err) {
+          handleFirestoreError(err, OperationType.DELETE, 'cardPacks');
+        }
+
+        deletedSoFar += chunkCardCount;
+        onProgress?.(Math.min(deletedSoFar, safeTarget), safeTarget);
+        if (i + batchSize < ops.length) {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+      }
+
+      return safeTarget;
+    },
+    [cards, clearCards]
+  );
+
   const listDelegatedAdmins = useCallback(async (): Promise<DelegatedAdminRecord[]> => {
     if (!isOwner) return [];
     try {
@@ -1728,6 +1848,7 @@ export function useBingoGame() {
     resolveClaim,
     clearClaims,
     clearCards,
+    deleteTargetCards,
     listDelegatedAdmins,
     addDelegatedAdmin,
     removeDelegatedAdmin,
